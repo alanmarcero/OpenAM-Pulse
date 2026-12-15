@@ -8,22 +8,18 @@
 
 namespace pulseui {
 
-// Flagship industrial-design hardware faceplate & studio monitor UI for OpenAM-Pulse.
-// Models the iconic 1995 Waldorf Pulse / Pulse+ 2U brushed-graphite rackmount faceplate
-// with signal-vermilion accents, mitered italic 7-segment LTS547AP LED readout,
-// sculpted tactile switches, live 6x6x2 silkscreen matrix with vertical column guides,
-// fluted metallic rotary potentiometers with live parameter rings, real-time dual-trace
-// oscilloscope + 24 dB/oct Moog ladder frequency response analyzer, modulation meters,
-// ribbed Pitch/Mod wheels, and a 49-key velocity keybed.
+// Authentic 1995 Waldorf Pulse / Pulse+ 2U Nextel faceplate paired with a
+// recessed analog telemetry strip and matching Pulse-styled performance deck.
 class PulsePanel : public juce::Component, private juce::Timer {
 public:
-    static constexpr int kLogicalW = 1380;
-    static constexpr int kLogicalH = 800;
+    static constexpr int kLogicalW = 1440;
+    static constexpr int kLogicalH = 810;
 
     explicit PulsePanel(OpenAmPulseProcessor& proc);
     ~PulsePanel() override;
 
     void refreshSnapshot();
+    void setSnapshotOverride(const OpenAmPulseProcessor::UiSnapshot& snap);
 
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
@@ -36,19 +32,22 @@ public:
 
 private:
     void timerCallback() override;
+    void buildNextelTexture();
 
-    // Logical layout geometry (1380 x 800)
+    // Logical layout geometry (1440 x 810)
     juce::Point<float> toLogical(juce::Point<float> p) const;
     juce::Rectangle<float> getFwPillRect(bool isPlus) const;
-    juce::Rectangle<float> getTopBtnRect(int idx) const; // 0=LOAD ROM, 1=LOAD SYX, 2=SAVE SYX, 3=RANDOM, 4=REBOOT
+    juce::Rectangle<float> getPatchBannerRect() const;
+    juce::Rectangle<float> getPatchStepRect(bool next) const;
+    juce::Rectangle<float> getTopBtnRect(int idx) const; // 0=LOAD ROM, 1=LOAD .SYX, 2=SAVE .SYX, 3=Prn, 4=REBOOT
     juce::Rectangle<float> getMasterKnobRect() const;
     juce::Rectangle<float> getDisplayWindowRect() const;
-    juce::Rectangle<float> getPatchBannerRect() const;
     juce::Rectangle<float> getHwButtonRect(int idx) const; // 0=DOWN, 1=UP, 2=MODE, 3=SHIFT
-    juce::Rectangle<float> getMatrixBayRect() const;
+    juce::Point<float> getRowLedCenter(int row) const;
+    juce::Rectangle<float> getMatrixRowRect(int row) const;
     juce::Rectangle<float> getMatrixCellRect(int row, int col) const;
     juce::Rectangle<float> getPotRect(int col) const;
-    juce::Rectangle<float> getAnalyzerRect() const;
+    juce::Rectangle<float> getTelemetryRect() const;
     juce::Rectangle<float> getPitchWheelRect() const;
     juce::Rectangle<float> getModWheelRect() const;
     juce::Rectangle<float> getKeyboardRect() const;
@@ -56,35 +55,40 @@ private:
     int hitTestKeyboard(juce::Point<float> lp) const;
     int getLiveParamVal(int row, int col, bool page2) const;
     juce::String formatParamValue(int row, int col, bool page2, int rawVal) const;
+    bool cellHasPage2(int row, int col) const;
 
     void showPatchBrowserMenu();
     void openRomChooser();
     void openSysexLoadChooser();
     void openSysexSaveChooser();
 
-    // High-craft custom vector renderers
-    void drawBrushedChassis(juce::Graphics& g) const;
-    void drawRackEars(juce::Graphics& g) const;
+    // Hardware & VSTi renderers
+    void drawChassisAndEars(juce::Graphics& g) const;
     void drawTopHeaderBar(juce::Graphics& g) const;
-    void drawBrandHeader(juce::Graphics& g) const;
-    void draw7SegDisplayWindow(juce::Graphics& g) const;
+    void drawStereoMeters(juce::Graphics& g, juce::Rectangle<float> r) const;
+    void drawModChartOval(juce::Graphics& g) const;
+    void draw7SegDisplay(juce::Graphics& g) const;
     void drawMitered7SegDigit(juce::Graphics& g, juce::Rectangle<float> r, uint8_t segMask) const;
+    void drawPulseLogo(juce::Graphics& g) const;
+    void drawWaldorfLogo(juce::Graphics& g) const;
     void drawHardwareButtons(juce::Graphics& g) const;
-    void drawStudioAnalyzer(juce::Graphics& g) const;
-    void drawMatrixBay(juce::Graphics& g) const;
+    void drawParameterMatrix(juce::Graphics& g) const;
     void drawKnobsStrip(juce::Graphics& g) const;
-    void drawHardwareKnob(juce::Graphics& g, juce::Rectangle<float> r, float liveNorm01,
-                          const juce::String& label, const juce::String& valueStr,
-                          bool bipolar, bool hovered, bool dragging, bool page2Accent) const;
+    void drawWaldorfKnob(juce::Graphics& g, juce::Rectangle<float> r, float liveNorm01,
+                         const juce::String& shortLabel, const juce::String& valueStr,
+                         bool isRedKnob, bool bipolar, bool hovered, bool dragging,
+                         bool page2Accent) const;
+    void drawTelemetryStrip(juce::Graphics& g) const;
     void drawJewelLed(juce::Graphics& g, juce::Point<float> center, float radius,
                       bool on, juce::Colour litCol, juce::Colour offCol) const;
-    void drawStereoMeters(juce::Graphics& g, juce::Rectangle<float> r) const;
+    void drawWheelBay(juce::Graphics& g) const;
     void drawModWheel(juce::Graphics& g, juce::Rectangle<float> r, float norm01,
-                      const char* label, bool centerNotch) const;
+                      const char* label, juce::Colour barCol, bool centerNotch) const;
     void drawKeybed(juce::Graphics& g, juce::Rectangle<float> r) const;
 
     OpenAmPulseProcessor& proc_;
     OpenAmPulseProcessor::UiSnapshot snap_;
+    juce::Image nextelTile_;
 
     // Interactive state
     int dragPotIdx_ = -1;
@@ -98,11 +102,13 @@ private:
 
     int hoverTopBtn_ = -1;
     int hoverFwPill_ = -1; // 0=Pulse, 1=Pulse+
+    int hoverPatchStep_ = -1; // 0=prev, 1=next
     int hoverHwBtn_ = -1;
     int hoverPot_ = -1;
     int hoverMatrixRow_ = -1;
     int hoverMatrixCol_ = -1;
     bool hoverDisplay_ = false;
+    bool hoverPatchBanner_ = false;
 
     std::unique_ptr<juce::FileChooser> fileChooser_;
 
