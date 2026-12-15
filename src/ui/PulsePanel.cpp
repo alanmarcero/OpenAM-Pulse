@@ -253,8 +253,8 @@ PulsePanel::PulsePanel(OpenAmPulseProcessor& proc)
 PulsePanel::~PulsePanel() {
     isDestroying_ = true;
     stopTimer();
-    if (popupMenuOpen_) {
-        popupMenuOpen_ = false;
+    if (openMenuCount_ > 0) {
+        openMenuCount_ = 0;
         juce::PopupMenu::dismissAllActiveMenus();
     }
     fileChooser_.reset();
@@ -2046,6 +2046,31 @@ void PulsePanel::applyDiscreteEditorParam(pulseparams::ParamId id, int rawVal) {
     param->endChangeGesture();
 }
 
+void PulsePanel::stepEditorParamByWheel(pulseparams::ParamId id, float deltaY, bool fine) {
+    const auto& s = pulseparams::spec(id);
+    const int span = s.maxVal - s.minVal;
+    const int step = (span <= 34 || fine) ? 1 : 4;
+    const int dir = (deltaY > 0.0f) ? 1 : -1;
+    const int cur = snap_.getParamValue(id);
+    const int next = pulseparams::clampParam(s, cur + dir * step);
+    if (next == cur) return;
+    if (dragEditorSlot_ >= 0 && dragEditorSlot_ < int(editorDeck_.controlSlots().size())
+        && editorDeck_.controlSlots()[size_t(dragEditorSlot_)].id == id) {
+        dragAccumVal_ = float(next);
+    }
+    if (dragPotIdx_ >= 0 && dragPotParam_ == id) {
+        dragAccumVal_ = pulseparams::paramToNorm(s, next) * 255.0f;
+    }
+    applyDiscreteEditorParam(id, next);
+}
+
+void PulsePanel::applyMasterGain(float gain) {
+    const float clamped = std::clamp(gain, 0.0f, 1.5f);
+    snap_.masterGain = clamped;
+    proc_.uiSetMasterGain(clamped);
+    repaint();
+}
+
 void PulsePanel::openEditorParamMenu(int slotIdx) {
     if (isDestroying_ || slotIdx < 0 || slotIdx >= int(editorDeck_.controlSlots().size())) return;
     const auto& slot = editorDeck_.controlSlots()[size_t(slotIdx)];
@@ -2089,7 +2114,7 @@ void PulsePanel::openEditorParamMenu(int slotIdx) {
         }
     }
 
-    popupMenuOpen_ = true;
+    ++openMenuCount_;
     const auto paramId = s.id;
     const int minV = s.minVal;
     juce::Component::SafePointer<PulsePanel> safeThis(this);
@@ -2098,9 +2123,10 @@ void PulsePanel::openEditorParamMenu(int slotIdx) {
                     .withDeletionCheck(*this);
     menu.showMenuAsync(opts, [safeThis, paramId, minV, isDiscrete](int res) {
         if (safeThis == nullptr) return;
-        safeThis->popupMenuOpen_ = false;
+        safeThis->openMenuCount_ = std::max(0, safeThis->openMenuCount_ - 1);
         if (safeThis->isDestroying_ || res <= 0) return;
         const int chosen = isDiscrete ? (minV + res - 1) : (res - 1000);
+        if (chosen == safeThis->snap_.getParamValue(paramId)) return;
         safeThis->applyDiscreteEditorParam(paramId, chosen);
     });
 }
@@ -2118,14 +2144,14 @@ void PulsePanel::showPatchBrowserMenu() {
     menu.addSeparator();
     menu.addItem(100, "Prn - Waldorf Random Patch Generator", true, snap_.hw.program == 99);
 
-    popupMenuOpen_ = true;
+    ++openMenuCount_;
     juce::Component::SafePointer<PulsePanel> safeThis(this);
     auto opts = juce::PopupMenu::Options()
                     .withTargetScreenArea(logicalToScreenRect(getPatchBannerRect()))
                     .withDeletionCheck(*this);
     menu.showMenuAsync(opts, [safeThis](int res) {
         if (safeThis == nullptr) return;
-        safeThis->popupMenuOpen_ = false;
+        safeThis->openMenuCount_ = std::max(0, safeThis->openMenuCount_ - 1);
         if (!safeThis->isDestroying_ && res >= 1 && res <= 100) {
             safeThis->proc_.uiSelectProgram(res - 1);
         }
@@ -2280,12 +2306,14 @@ void PulsePanel::mouseDown(const juce::MouseEvent& e) {
         }
 
         dragEditorSlot_ = slotIdx;
-        dragStartY_ = lp.y;
-        dragStartVal_ = float(snap_.getParamValue(s.id));
+        dragLastY_ = lp.y;
+        dragAccumVal_ = float(snap_.getParamValue(s.id));
         beginActiveParamGesture(proc_.apvts().getParameter(s.apvtsId));
         repaint();
         return;
     }
+
+    if (e.mods.isPopupMenu()) return;
 
     if (getFwPillRect(false).contains(lp) && snap_.hasPulseRom && snap_.usingPulsePlus) {
         proc_.uiSwitchFirmware(false);
@@ -2320,8 +2348,8 @@ void PulsePanel::mouseDown(const juce::MouseEvent& e) {
 
     if (getMasterKnobRect().expanded(5.0f).contains(lp)) {
         dragMaster_ = true;
-        dragStartY_ = lp.y;
-        dragStartVal_ = snap_.masterGain;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = snap_.masterGain;
         beginActiveParamGesture(proc_.apvts().getParameter("master_gain"));
         return;
     }
@@ -2363,9 +2391,9 @@ void PulsePanel::mouseDown(const juce::MouseEvent& e) {
     for (int col = 0; col < 6; ++col) {
         if (getPotRect(col).contains(lp)) {
             dragPotIdx_ = col;
-            dragStartY_ = lp.y;
+            dragLastY_ = lp.y;
             const auto info = getUpperKnobInfo(actRow, col, page2);
-            dragStartVal_ = info.norm01 * 255.0f;
+            dragAccumVal_ = info.norm01 * 255.0f;
             dragPotParam_ = pulseparams::ParamId::Count;
             if (!snap_.hw.romLoaded && info.paramId != pulseparams::ParamId::Count) {
                 dragPotParam_ = info.paramId;
@@ -2377,14 +2405,14 @@ void PulsePanel::mouseDown(const juce::MouseEvent& e) {
 
     if (getPitchWheelRect().contains(lp)) {
         dragPitch_ = true;
-        dragStartY_ = lp.y;
-        dragStartVal_ = snap_.pitchBend;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = snap_.pitchBend;
         return;
     }
     if (getModWheelRect().contains(lp)) {
         dragMod_ = true;
-        dragStartY_ = lp.y;
-        dragStartVal_ = snap_.modWheel;
+        dragLastY_ = lp.y;
+        dragAccumVal_ = snap_.modWheel;
         return;
     }
 
@@ -2417,7 +2445,7 @@ void PulsePanel::mouseDoubleClick(const juce::MouseEvent& e) {
     if (getMasterKnobRect().expanded(5.0f).contains(lp)) {
         dragMaster_ = false;
         beginActiveParamGesture(proc_.apvts().getParameter("master_gain"));
-        proc_.uiSetMasterGain(0.90f);
+        applyMasterGain(0.90f);
         endActiveParamGesture();
         return;
     }
@@ -2446,7 +2474,8 @@ void PulsePanel::mouseDoubleClick(const juce::MouseEvent& e) {
 
 void PulsePanel::mouseDrag(const juce::MouseEvent& e) {
     const auto lp = toLogical(e.position);
-    const float dy = dragStartY_ - lp.y;
+    const float dy = dragLastY_ - lp.y;
+    dragLastY_ = lp.y;
 
     if (dragEditorSlot_ >= 0 && dragEditorSlot_ < int(editorDeck_.controlSlots().size())) {
         const auto& slot = editorDeck_.controlSlots()[size_t(dragEditorSlot_)];
@@ -2454,7 +2483,8 @@ void PulsePanel::mouseDrag(const juce::MouseEvent& e) {
         const int span = std::max(1, s.maxVal - s.minVal);
         const float baseSens = (span <= 24) ? 0.14f : (float(span) / 160.0f);
         const float sens = e.mods.isShiftDown() ? (baseSens * 0.25f) : baseSens;
-        const int next = pulseparams::clampParam(s, int(std::lround(dragStartVal_ + dy * sens)));
+        dragAccumVal_ = std::clamp(dragAccumVal_ + dy * sens, float(s.minVal), float(s.maxVal));
+        const int next = pulseparams::clampParam(s, int(std::lround(dragAccumVal_)));
         if (next != snap_.getParamValue(s.id)) {
             applyEditorParam(s.id, next);
         }
@@ -2463,7 +2493,8 @@ void PulsePanel::mouseDrag(const juce::MouseEvent& e) {
 
     if (dragPotIdx_ >= 0) {
         const float sens = e.mods.isShiftDown() ? 0.5f : 1.55f;
-        const int v = std::clamp(int(std::round(dragStartVal_ + dy * sens)), 0, 255);
+        dragAccumVal_ = std::clamp(dragAccumVal_ + dy * sens, 0.0f, 255.0f);
+        const int v = std::clamp(int(std::round(dragAccumVal_)), 0, 255);
         proc_.uiSetPot(uint8_t(dragPotIdx_), uint8_t(v));
         if (!snap_.hw.romLoaded && dragPotParam_ != pulseparams::ParamId::Count) {
             const auto& s = pulseparams::spec(dragPotParam_);
@@ -2472,15 +2503,18 @@ void PulsePanel::mouseDrag(const juce::MouseEvent& e) {
         return;
     }
     if (dragMaster_) {
-        proc_.uiSetMasterGain(std::clamp(dragStartVal_ + dy * 0.008f, 0.0f, 1.5f));
+        dragAccumVal_ = std::clamp(dragAccumVal_ + dy * 0.008f, 0.0f, 1.5f);
+        applyMasterGain(dragAccumVal_);
         return;
     }
     if (dragPitch_) {
-        proc_.uiSetPitchBend(std::clamp(dragStartVal_ + dy * 0.015f, -1.0f, 1.0f));
+        dragAccumVal_ = std::clamp(dragAccumVal_ + dy * 0.015f, -1.0f, 1.0f);
+        proc_.uiSetPitchBend(dragAccumVal_);
         return;
     }
     if (dragMod_) {
-        proc_.uiSetModWheel(std::clamp(dragStartVal_ + dy * 0.008f, 0.0f, 1.0f));
+        dragAccumVal_ = std::clamp(dragAccumVal_ + dy * 0.008f, 0.0f, 1.0f);
+        proc_.uiSetModWheel(dragAccumVal_);
         return;
     }
     if (mouseMidiNote_ >= 0) {
@@ -2499,20 +2533,14 @@ void PulsePanel::mouseUp(const juce::MouseEvent&) {
 }
 
 void PulsePanel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
+    if (wheel.deltaY == 0.0f) return;
     const auto lp = toLogical(e.position);
 
     if (editorExpanded_ && lp.y >= PulseEditorDeck::kDeckTopY) {
         const int slotIdx = editorDeck_.hitTestParam(lp);
-        if (slotIdx < 0 || wheel.deltaY == 0.0f) return;
+        if (slotIdx < 0) return;
         const auto& slot = editorDeck_.controlSlots()[size_t(slotIdx)];
-        const auto& s = pulseparams::spec(slot.id);
-        const int span = s.maxVal - s.minVal;
-        const int step = (span <= 34 || e.mods.isShiftDown()) ? 1 : 4;
-        const int dir = (wheel.deltaY > 0.0f) ? 1 : -1;
-        const int cur = snap_.getParamValue(s.id);
-        const int next = pulseparams::clampParam(s, cur + dir * step);
-        if (next == cur) return;
-        applyDiscreteEditorParam(s.id, next);
+        stepEditorParamByWheel(slot.id, wheel.deltaY, e.mods.isShiftDown());
         return;
     }
 
@@ -2522,26 +2550,19 @@ void PulsePanel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWhee
         if (getPotRect(col).contains(lp)) {
             if (!snap_.hw.romLoaded) {
                 const auto info = getUpperKnobInfo(actRow, col, page2);
-                if (info.paramId != pulseparams::ParamId::Count && wheel.deltaY != 0.0f) {
-                    const auto& s = pulseparams::spec(info.paramId);
-                    const int span = s.maxVal - s.minVal;
-                    const int step = (span <= 34 || e.mods.isShiftDown()) ? 1 : 4;
-                    const int dir = (wheel.deltaY > 0.0f) ? 1 : -1;
-                    const int cur = snap_.getParamValue(info.paramId);
-                    const int next = pulseparams::clampParam(s, cur + dir * step);
-                    if (next == cur) return;
-                    applyDiscreteEditorParam(info.paramId, next);
+                if (info.paramId != pulseparams::ParamId::Count) {
+                    stepEditorParamByWheel(info.paramId, wheel.deltaY, e.mods.isShiftDown());
                     return;
                 }
             }
             const int cur = int(snap_.pots[size_t(col)]);
-            const int next = std::clamp(cur + (wheel.deltaY > 0 ? 8 : -8), 0, 255);
+            const int next = std::clamp(cur + (wheel.deltaY > 0.0f ? 8 : -8), 0, 255);
             proc_.uiSetPot(uint8_t(col), uint8_t(next));
             return;
         }
     }
     if (getDisplayWindowRect().contains(lp) || getPatchBannerRect().contains(lp)) {
-        const int next = (int(snap_.hw.program) + (wheel.deltaY > 0 ? 1 : 99)) % 100;
+        const int next = (int(snap_.hw.program) + (wheel.deltaY > 0.0f ? 1 : 99)) % 100;
         proc_.uiSelectProgram(next);
     }
 }

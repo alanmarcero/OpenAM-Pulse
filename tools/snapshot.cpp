@@ -534,6 +534,20 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
               && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
               "PopupMenu item selection wraps update in balanced automation gesture");
 
+        // Re-selecting already-active PopupMenu option must emit zero phantom gestures
+        gestures.resetCounts();
+        ed->panel().mouseDown(makeMouse(modSrcPt, juce::ModifierKeys::leftButtonModifier, modSrcPt));
+        if (auto* modalMenu = juce::Component::getCurrentlyModalComponent()) {
+            modalMenu->keyPressed(juce::KeyPress(juce::KeyPress::downKey));
+            modalMenu->keyPressed(juce::KeyPress(juce::KeyPress::downKey));
+            modalMenu->keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+        }
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+        pumpOne();
+        check(gestures.begins[modSrcIdx] == 0 && gestures.ends[modSrcIdx] == 0
+              && gestures.changes[modSrcIdx] == 0 && gestures.allClosed(),
+              "Re-selecting already-active PopupMenu item emits zero phantom gestures");
+
         // Scroll wheel on Resonance steps cleanly inside balanced gesture, and no-ops at boundary
         gestures.resetCounts();
         const auto resPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Resonance).getCentre();
@@ -586,7 +600,7 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
               && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
               "Master knob double-click reset pairs automation gesture 1:1");
 
-        // Upper faceplate knob drag in no-ROM mode also pairs gestures cleanly
+        // Upper faceplate knob drag, double-click, and scroll in no-ROM mode pair gestures cleanly
         if (!proc.getUiSnapshot().hw.romLoaded) {
             gestures.resetCounts();
             const auto pot0Pt = ed->panel().getPotRect(0).getCentre();
@@ -597,6 +611,185 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
             check(gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 1 && gestures.changes[cutIdx] >= 1
                   && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
                   "Upper faceplate knob drag in no-ROM mode pairs automation gesture 1:1");
+
+            gestures.resetCounts();
+            ed->panel().mouseDown(makeMouse(pot0Pt, juce::ModifierKeys::leftButtonModifier, pot0Pt, 2));
+            ed->panel().mouseDoubleClick(makeMouse(pot0Pt, juce::ModifierKeys::leftButtonModifier, pot0Pt, 2));
+            ed->panel().mouseUp(makeMouse(pot0Pt, juce::ModifierKeys::leftButtonModifier, pot0Pt, 2));
+            pumpOne();
+            check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 96,
+                  "Upper faceplate double-click resets Cutoff to default 96");
+            check(gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 1 && gestures.changes[cutIdx] == 1
+                  && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+                  "Upper faceplate knob double-click pairs automation gesture 1:1");
+
+            gestures.resetCounts();
+            ed->panel().mouseWheelMove(makeMouse(pot0Pt, juce::ModifierKeys(), pot0Pt), wheel);
+            pumpOne();
+            check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 100,
+                  "Upper faceplate scroll wheel steps Cutoff by +4");
+            check(gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 1 && gestures.changes[cutIdx] == 1
+                  && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+                  "Upper faceplate scroll wheel pairs automation gesture 1:1");
+        }
+
+        // Regression: UI edits persist across refreshSnapshot() even when processBlock() has not run yet
+        {
+            gestures.resetCounts();
+            const int cutStart = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff);
+            ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt));
+            ed->panel().mouseDrag(makeMouse(cutPt.translated(0.0f, -18.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+            ed->panel().mouseUp(makeMouse(cutPt.translated(0.0f, -18.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+            ed->panel().refreshSnapshot(); // Deliberately NO processBlock()
+            const int cutNoPump = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff);
+            check(cutNoPump > cutStart && ed->panel().getUpperKnobInfo(5, 0, false).rawVal == cutNoPump,
+                  "Editor knob edit survives refreshSnapshot() without processBlock() snap-back");
+
+            const int syncBefore = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Osc2Sync);
+            ed->panel().mouseDown(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt));
+            ed->panel().mouseUp(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt));
+            ed->panel().refreshSnapshot();
+            ed->panel().mouseDown(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt));
+            ed->panel().mouseUp(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt));
+            ed->panel().refreshSnapshot();
+            check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Osc2Sync) == syncBefore,
+                  "Rapid toggle clicks with intervening refreshSnapshot() flip cleanly without snap-back");
+
+            const float masterBefore = proc.getUiSnapshot().masterGain;
+            ed->panel().mouseDown(makeMouse(masterPt, juce::ModifierKeys::leftButtonModifier, masterPt));
+            ed->panel().mouseDrag(makeMouse(masterPt.translated(0.0f, 25.0f), juce::ModifierKeys::leftButtonModifier, masterPt));
+            ed->panel().mouseUp(makeMouse(masterPt.translated(0.0f, 25.0f), juce::ModifierKeys::leftButtonModifier, masterPt));
+            ed->panel().refreshSnapshot();
+            check(proc.getUiSnapshot().masterGain < masterBefore - 0.05f,
+                  "Master knob drag survives refreshSnapshot() without processBlock()");
+            pumpOne();
+        }
+
+        // Regression: pressing/releasing Shift mid-drag does not cause a backward value jump
+        {
+            proc.uiSetParam(pulseparams::ParamId::Cutoff, 60);
+            pumpOne();
+            gestures.resetCounts();
+            ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt));
+            const auto midPt = cutPt.translated(0.0f, -40.0f);
+            ed->panel().mouseDrag(makeMouse(midPt, juce::ModifierKeys::leftButtonModifier, cutPt));
+            const int beforeShift = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff);
+            const auto shiftMods = juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier;
+            ed->panel().mouseDrag(makeMouse(midPt.translated(0.0f, -2.0f), shiftMods, cutPt));
+            const int afterShift = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff);
+            ed->panel().mouseDrag(makeMouse(midPt.translated(0.0f, -3.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+            const int afterRelease = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff);
+            ed->panel().mouseUp(makeMouse(midPt.translated(0.0f, -3.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+            pumpOne();
+            check(beforeShift > 80 && afterShift >= beforeShift && afterRelease >= afterShift,
+                  "Toggling Shift mid-drag fine-tunes continuously with zero backward snap jump");
+            check(gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 1 && gestures.allClosed(),
+                  "Shift-toggle drag keeps a single balanced automation gesture");
+        }
+
+        // Regression: scroll wheel while dragging same knob preserves wheel delta & no nested gesture;
+        // scrolling a different knob while dragging pairs cleanly without closing the dragged gesture
+        {
+            proc.uiSetParam(pulseparams::ParamId::Cutoff, 60);
+            proc.uiSetParam(pulseparams::ParamId::Resonance, 40);
+            pumpOne();
+            gestures.resetCounts();
+            ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt));
+            const auto p1 = cutPt.translated(0.0f, -10.0f);
+            ed->panel().mouseDrag(makeMouse(p1, juce::ModifierKeys::leftButtonModifier, cutPt));
+            const int afterDrag1 = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff);
+            ed->panel().mouseWheelMove(makeMouse(cutPt, juce::ModifierKeys(), cutPt), wheel);
+            const int afterWheel = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff);
+            ed->panel().mouseDrag(makeMouse(p1.translated(0.0f, -1.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+            const int afterDrag2 = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff);
+            ed->panel().mouseWheelMove(makeMouse(resPt, juce::ModifierKeys(), resPt), wheel);
+            check(gestures.depth[cutIdx] == 1 && gestures.depth[resIdx] == 0
+                  && gestures.begins[resIdx] == 1 && gestures.ends[resIdx] == 1,
+                  "Scrolling another knob while dragging pairs cleanly without closing dragged gesture");
+            ed->panel().mouseUp(makeMouse(p1.translated(0.0f, -1.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+            pumpOne();
+            check(afterWheel == afterDrag1 + 4 && afterDrag2 >= afterWheel,
+                  "Scrolling currently dragged knob rebases drag accumulator (no snap-back)");
+            check(gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 1
+                  && gestures.nestedBegins == 0 && gestures.unmatchedEnds == 0
+                  && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+                  "Concurrent drag + scroll maintains strict 1:1 gestures with zero nested begins");
+        }
+
+        // Regression: right-click outside editor deck emits zero gestures; right-click mid-drag closes prior gesture
+        {
+            gestures.resetCounts();
+            ed->panel().mouseDown(makeMouse(masterPt, juce::ModifierKeys::rightButtonModifier, masterPt));
+            ed->panel().mouseDrag(makeMouse(masterPt.translated(0.0f, -30.0f), juce::ModifierKeys::rightButtonModifier, masterPt));
+            ed->panel().mouseUp(makeMouse(masterPt.translated(0.0f, -30.0f), juce::ModifierKeys::rightButtonModifier, masterPt));
+            const auto pot0Pt = ed->panel().getPotRect(0).getCentre();
+            ed->panel().mouseDown(makeMouse(pot0Pt, juce::ModifierKeys::rightButtonModifier, pot0Pt));
+            ed->panel().mouseUp(makeMouse(pot0Pt, juce::ModifierKeys::rightButtonModifier, pot0Pt));
+            check(gestures.begins[masterIdx] == 0 && gestures.ends[masterIdx] == 0
+                  && gestures.begins[cutIdx] == 0 && gestures.ends[cutIdx] == 0 && gestures.allClosed(),
+                  "Right-click on Master or upper faceplate knobs emits zero automation gestures");
+
+            ed->panel().mouseDown(makeMouse(resPt, juce::ModifierKeys::leftButtonModifier, resPt));
+            check(gestures.depth[resIdx] == 1, "Mid-drag right-click starts with open Resonance gesture");
+            ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::rightButtonModifier, cutPt));
+            check(gestures.depth[resIdx] == 0 && gestures.begins[resIdx] == 1 && gestures.ends[resIdx] == 1,
+                  "Right-click opening menu mid-drag closes prior knob gesture cleanly");
+            juce::PopupMenu::dismissAllActiveMenus();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+            check(gestures.allClosed() && gestures.nestedBegins == 0 && gestures.unmatchedEnds == 0,
+                  "Dismissing menu after mid-drag right-click leaves all gestures balanced");
+        }
+
+        // Regression: purely horizontal scroll (deltaY == 0) must not alter upper knobs or switch patches
+        {
+            gestures.resetCounts();
+            const auto snapBeforeHoriz = proc.getUiSnapshot();
+            juce::MouseWheelDetails horizWheel{};
+            horizWheel.deltaX = 1.0f;
+            horizWheel.deltaY = 0.0f;
+            const auto pot0Pt = ed->panel().getPotRect(0).getCentre();
+            const juce::Point<float> displayPt(339.0f, 197.0f);
+            ed->panel().mouseWheelMove(makeMouse(pot0Pt, juce::ModifierKeys(), pot0Pt), horizWheel);
+            ed->panel().mouseWheelMove(makeMouse(displayPt, juce::ModifierKeys(), displayPt), horizWheel);
+            pumpOne();
+            const auto snapAfterHoriz = proc.getUiSnapshot();
+            check(snapAfterHoriz.pots[0] == snapBeforeHoriz.pots[0]
+                  && snapAfterHoriz.hw.program == snapBeforeHoriz.hw.program
+                  && snapAfterHoriz.getParamValue(pulseparams::ParamId::Cutoff)
+                         == snapBeforeHoriz.getParamValue(pulseparams::ParamId::Cutoff)
+                  && gestures.begins[cutIdx] == 0 && gestures.ends[cutIdx] == 0,
+                  "Horizontal trackpad scroll (deltaY == 0) does not mutate pots, params, or patch");
+        }
+
+        // Regression: Master Output clamped drag does not spam redundant host updates
+        {
+            gestures.resetCounts();
+            ed->panel().mouseDown(makeMouse(masterPt, juce::ModifierKeys::leftButtonModifier, masterPt));
+            ed->panel().mouseDrag(makeMouse(masterPt.translated(0.0f, 250.0f), juce::ModifierKeys::leftButtonModifier, masterPt));
+            const int changesAtFloor = gestures.changes[masterIdx];
+            ed->panel().mouseDrag(makeMouse(masterPt.translated(0.0f, 280.0f), juce::ModifierKeys::leftButtonModifier, masterPt));
+            ed->panel().mouseDrag(makeMouse(masterPt.translated(0.0f, 310.0f), juce::ModifierKeys::leftButtonModifier, masterPt));
+            ed->panel().mouseUp(makeMouse(masterPt.translated(0.0f, 310.0f), juce::ModifierKeys::leftButtonModifier, masterPt));
+            pumpOne();
+            check(gestures.changes[masterIdx] == changesAtFloor && gestures.allClosed(),
+                  "Clamped Master Output drag does not spam redundant host parameter notifications");
+        }
+
+        // Regression: concurrent host automation write while dragging keeps gestures strictly balanced
+        {
+            gestures.resetCounts();
+            ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt));
+            if (auto* cutParam = proc.apvts().getParameter("cutoff")) {
+                cutParam->setValue(0.2f);
+            }
+            pumpOne();
+            ed->panel().mouseDrag(makeMouse(cutPt.translated(0.0f, -12.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+            ed->panel().mouseUp(makeMouse(cutPt.translated(0.0f, -12.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+            pumpOne();
+            check(gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 1
+                  && gestures.nestedBegins == 0 && gestures.unmatchedEnds == 0
+                  && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+                  "Concurrent host automation write during knob drag keeps gestures balanced 1:1");
         }
     }
 

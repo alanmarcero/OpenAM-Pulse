@@ -86,6 +86,8 @@ private:
     void endActiveParamGesture();
     void applyEditorParam(pulseparams::ParamId id, int rawVal);
     void applyDiscreteEditorParam(pulseparams::ParamId id, int rawVal);
+    void stepEditorParamByWheel(pulseparams::ParamId id, float deltaY, bool fine);
+    void applyMasterGain(float gain);
     void openEditorParamMenu(int slotIdx);
     void openRomChooser();
     void openSysexLoadChooser();
@@ -128,8 +130,8 @@ private:
     bool dragMaster_ = false;
     bool dragPitch_ = false;
     bool dragMod_ = false;
-    float dragStartY_ = 0.0f;
-    float dragStartVal_ = 0.0f;
+    float dragLastY_ = 0.0f;
+    float dragAccumVal_ = 0.0f;
     juce::RangedAudioParameter* activeGestureParam_ = nullptr;
     int heldHwBtn_ = -1;
     int mouseMidiNote_ = -1;
@@ -146,7 +148,7 @@ private:
     bool hoverDisplay_ = false;
     bool hoverPatchBanner_ = false;
 
-    bool popupMenuOpen_ = false;
+    int openMenuCount_ = 0;
     bool isDestroying_ = false;
     std::unique_ptr<juce::FileChooser> fileChooser_;
 
