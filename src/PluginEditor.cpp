@@ -1,9 +1,13 @@
 #include "PluginEditor.h"
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+
 namespace {
 
 int mapQwertyToMidiNote(int keyCode) {
-    // Classic 2-row synth QWERTY keyboard (C3 = 48 .. F4 = 65)
+    // Classic 2-row synth QWERTY keyboard (C3 = 48 .. C5 = 72)
     switch (keyCode) {
         case 'Z': return 48; // C3
         case 'S': return 49; // C#3
@@ -35,27 +39,84 @@ int mapQwertyToMidiNote(int keyCode) {
     }
 }
 
+int computeInitialWidth(int logicalW, int logicalH) {
+    if (const auto* disp = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
+        const auto area = disp->userArea;
+        if (area.getWidth() > 0 && area.getHeight() > 0) {
+            const double maxW = std::max(800.0, double(area.getWidth()) - 64.0);
+            const double maxH = std::max(540.0, double(area.getHeight()) - 72.0);
+            const double scale = std::min({ 1.0, maxW / double(logicalW), maxH / double(logicalH) });
+            return std::clamp(int(std::lround(double(logicalW) * scale)), 800, logicalW);
+        }
+    }
+    return logicalW;
+}
+
 } // namespace
 
 OpenAmPulseEditor::OpenAmPulseEditor(OpenAmPulseProcessor& proc)
     : AudioProcessorEditor(&proc), processor_(proc), panel_(proc)
 {
     addAndMakeVisible(panel_);
+    panel_.onEditorExpandedChanged = [this](bool expanded) {
+        setEditorExpanded(expanded);
+    };
+
     setResizable(true, true);
-    setResizeLimits(960, 540, 2160, 1215);
-    getConstrainer()->setFixedAspectRatio(double(pulseui::PulsePanel::kLogicalW) /
-                                          double(pulseui::PulsePanel::kLogicalH));
-    setSize(pulseui::PulsePanel::kLogicalW, pulseui::PulsePanel::kLogicalH);
+    const bool expanded = panel_.isEditorExpanded();
+    const int logicalH = expanded ? pulseui::PulsePanel::kExpandedH : pulseui::PulsePanel::kCompactH;
+    const int initW = computeInitialWidth(pulseui::PulsePanel::kLogicalW, logicalH);
+    applyAspectAndSize(expanded, initW);
     setWantsKeyboardFocus(true);
+}
+
+OpenAmPulseEditor::~OpenAmPulseEditor() {
+    releaseAllQwertyNotes();
+}
+
+void OpenAmPulseEditor::applyAspectAndSize(bool expanded, int preferredWidth) {
+    const int logicalW = pulseui::PulsePanel::kLogicalW;
+    const int logicalH = expanded ? pulseui::PulsePanel::kExpandedH : pulseui::PulsePanel::kCompactH;
+    const double ratio = double(logicalW) / double(logicalH);
+    const int minW = 800;
+    const int minH = int(std::lround(double(minW) / ratio));
+    const int maxW = 2160;
+    const int maxH = int(std::lround(double(maxW) / ratio));
+
+    setResizeLimits(minW, minH, maxW, maxH);
+    getConstrainer()->setFixedAspectRatio(ratio);
+
+    const int w = std::clamp(preferredWidth, minW, maxW);
+    const int h = int(std::lround(double(w) / ratio));
+    setSize(w, h);
+}
+
+void OpenAmPulseEditor::setEditorExpanded(bool expanded) {
+    panel_.setEditorExpanded(expanded);
+    const int curW = (getWidth() > 0) ? getWidth() : pulseui::PulsePanel::kLogicalW;
+    applyAspectAndSize(expanded, curW);
 }
 
 void OpenAmPulseEditor::resized() {
     panel_.setBounds(getLocalBounds());
 }
 
+void OpenAmPulseEditor::releaseAllQwertyNotes() {
+    for (size_t note = 0; note < qwertyDown_.size(); ++note) {
+        if (qwertyDown_[note]) {
+            qwertyDown_[note] = false;
+            processor_.uiNoteOff(int(note));
+        }
+    }
+}
+
+void OpenAmPulseEditor::focusLost(FocusChangeType /*cause*/) {
+    releaseAllQwertyNotes();
+}
+
 bool OpenAmPulseEditor::keyPressed(const juce::KeyPress& key) {
-    int code = std::toupper(key.getKeyCode());
-    int note = mapQwertyToMidiNote(code);
+    const int code = std::toupper(key.getKeyCode());
+    const int note = mapQwertyToMidiNote(code);
     if (note >= 0 && !qwertyDown_[size_t(note)]) {
         qwertyDown_[size_t(note)] = true;
         processor_.uiNoteOn(note, 108);
@@ -71,9 +132,9 @@ bool OpenAmPulseEditor::keyStateChanged(bool /*isKeyDown*/) {
     };
     bool handled = false;
     for (int k : kKeys) {
-        int note = mapQwertyToMidiNote(k);
+        const int note = mapQwertyToMidiNote(k);
         if (note < 0) continue;
-        bool down = juce::KeyPress::isKeyCurrentlyDown(k);
+        const bool down = juce::KeyPress::isKeyCurrentlyDown(k);
         if (qwertyDown_[size_t(note)] && !down) {
             qwertyDown_[size_t(note)] = false;
             processor_.uiNoteOff(note);

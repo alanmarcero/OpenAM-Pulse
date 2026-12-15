@@ -2,24 +2,39 @@
 
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "PluginProcessor.h"
+#include "PulseEditorDeck.h"
 
 #include <array>
+#include <functional>
 #include <memory>
 
 namespace pulseui {
 
 // Authentic 1995 Waldorf Pulse / Pulse+ 2U Nextel faceplate paired with a
-// recessed analog telemetry strip and matching Pulse-styled performance deck.
+// recessed analog telemetry strip, Pulse-styled performance deck, and an
+// additive 72-parameter Full Parameter Editor deck underneath.
 class PulsePanel : public juce::Component, private juce::Timer {
 public:
     static constexpr int kLogicalW = 1440;
-    static constexpr int kLogicalH = 810;
+    static constexpr int kCompactH = 810;
+    static constexpr int kExpandedH = 1260;
+    static constexpr int kLogicalH = kExpandedH;
 
     explicit PulsePanel(OpenAmPulseProcessor& proc);
     ~PulsePanel() override;
 
     void refreshSnapshot();
     void setSnapshotOverride(const OpenAmPulseProcessor::UiSnapshot& snap);
+
+    bool isEditorExpanded() const { return editorExpanded_; }
+    void setEditorExpanded(bool expanded);
+    int currentLogicalH() const { return editorExpanded_ ? kExpandedH : kCompactH; }
+
+    const PulseEditorDeck& editorDeck() const { return editorDeck_; }
+    juce::Rectangle<float> getEditorToggleRect() const;
+    void showPatchBrowserMenu();
+
+    std::function<void(bool)> onEditorExpandedChanged;
 
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
@@ -33,9 +48,11 @@ public:
 private:
     void timerCallback() override;
     void buildNextelTexture();
+    void releaseActiveMouseInteractions();
 
-    // Logical layout geometry (1440 x 810)
+    // Logical layout geometry (1440 x 810 compact / 1440 x 1260 with Full Editor)
     juce::Point<float> toLogical(juce::Point<float> p) const;
+    juce::Rectangle<int> logicalToScreenRect(juce::Rectangle<float> lr) const;
     juce::Rectangle<float> getFwPillRect(bool isPlus) const;
     juce::Rectangle<float> getPatchBannerRect() const;
     juce::Rectangle<float> getPatchStepRect(bool next) const;
@@ -57,7 +74,8 @@ private:
     juce::String formatParamValue(int row, int col, bool page2, int rawVal) const;
     bool cellHasPage2(int row, int col) const;
 
-    void showPatchBrowserMenu();
+    void applyEditorParam(pulseparams::ParamId id, int rawVal);
+    void openEditorParamMenu(int slotIdx);
     void openRomChooser();
     void openSysexLoadChooser();
     void openSysexSaveChooser();
@@ -89,9 +107,12 @@ private:
     OpenAmPulseProcessor& proc_;
     OpenAmPulseProcessor::UiSnapshot snap_;
     juce::Image nextelTile_;
+    PulseEditorDeck editorDeck_;
+    bool editorExpanded_ = true;
 
     // Interactive state
     int dragPotIdx_ = -1;
+    int dragEditorSlot_ = -1;
     bool dragMaster_ = false;
     bool dragPitch_ = false;
     bool dragMod_ = false;
@@ -103,13 +124,17 @@ private:
     int hoverTopBtn_ = -1;
     int hoverFwPill_ = -1; // 0=Pulse, 1=Pulse+
     int hoverPatchStep_ = -1; // 0=prev, 1=next
+    bool hoverEditorToggle_ = false;
     int hoverHwBtn_ = -1;
     int hoverPot_ = -1;
     int hoverMatrixRow_ = -1;
     int hoverMatrixCol_ = -1;
+    int hoverEditorSlot_ = -1;
     bool hoverDisplay_ = false;
     bool hoverPatchBanner_ = false;
 
+    bool popupMenuOpen_ = false;
+    bool isDestroying_ = false;
     std::unique_ptr<juce::FileChooser> fileChooser_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PulsePanel)

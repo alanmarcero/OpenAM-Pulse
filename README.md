@@ -45,6 +45,7 @@ You can also load any compatible 32 KB Pulse or Pulse+ EPROM at runtime using th
 - Click the 3-digit 7-segment display or top patch bar (`<` / `>`) to browse all 100 patches (40 User RAM `P01..P40`, 59 Factory ROM `P41..P99`, and `Prn` random patch generator).
 - Click any cell in the authentic 6-row Waldorf silkscreen matrix (`OSC1`, L-shaped `OSC2`, `OSC3`, `MIX`, `ENV1/2`, `MOD`, `ARP`, `GLB`, `VCF`, `VCA`) to jump directly to that row and Page 1 / Page 2 (Shift); control the iconic signal-red Knob 1 and 5 matte slate-grey knobs via mouse drag or scroll wheel (Shift-drag for fine adjustment, double-click to center).
 - Recessed smoked-glass telemetry strip with live dual-trace analog oscilloscope, 24 dB/oct cyan Moog ladder filter response curve, live `O1..O3`/`NOISE`/`GATE`/`SYNC`/`EXT IN` indicators, and `E1/E2/L1/L2` segmented LED meters, paired with a Pulse-styled coral-arc Pitch/Mod wheel bay and playable 49-key `C2-C6` mouse and QWERTY keybed.
+- Additive collapsible **Full Parameter Editor** panel (`EDITOR` toggle in the top header bar, expanded by default) exposing all 72 Waldorf Pulse / Pulse+ parameters directly on one screen — `OSC 1/2/3`, `Analog Mixer` (including Pulse+ `EXT IN`), `24 dB Ladder VCF`, `Stereo VCA`, `ENV 1/2`, `LFO 1/2`, `Pitch & Portamento`, `Arpeggiator`, `Global` SysEx settings (`Master Tune`, `Control X`, `MIDI Channel`, `Device ID`), and all 4 `Mod Matrix` slots plus Pulse+ `CV 2 Out` — wired directly to the Dual-68HC11E1 MIDI CC / SysEx engine and full 72-parameter DAW automation.
 
 ## Hardware verification
 
@@ -82,11 +83,13 @@ Outputs are written under `build/OpenAMPulse_artefacts/Release/` (`VST3/OpenAM-P
 ```bash
 ./build/test_68hc11
 ./build/test_pulse_dsp
+./build/test_pulse_params
 ./build/test_pulse_hw
 ```
 
 - `test_68hc11` (no ROM required): checks MC68HC11E1 ISA, `MUL`/`IDIV`/`FDIV`, bit ops, write-1-to-clear `TFLG1`, internal `PPROG` EEPROM programming, and bit-banged 93C66 Microwire EEPROM I/O.
 - `test_pulse_dsp` (no ROM required): checks 24 dB/oct Moog Ladder frequency response, stopband slope, self-oscillation tracking across C3-C6 and 44.1/48/96 kHz, and noise floor.
+- `test_pulse_params` (no ROM required): checks all 72 Waldorf Pulse / Pulse+ parameter specifications, MIDI CC uniqueness, value clamping/formatting, 77-byte Program Dump SysEx parsing, and 12-byte Global Parameter Dump SysEx round-trip.
 - `test_pulse_hw` (uses `roms/`): cold-boots both Pulse v2.01 and Pulse+ v2.01 ROMs, verifies panel buttons, ADC pots, stereo panning, 100-patch audio sweep, realtime speed, and NVRAM warm-reboot persistence.
 
 ## License

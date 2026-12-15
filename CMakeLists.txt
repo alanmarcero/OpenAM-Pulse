@@ -11,6 +11,7 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PULSE_VERSION LIMIT_COUNT 1)
 string(STRIP "${PULSE_VERSION}" PULSE_VERSION)
 
@@ -43,6 +44,12 @@ if(PULSE_BUILD_TESTS)
 
     add_executable(test_pulse_hw tests/test_pulse_hw.cpp)
     target_link_libraries(test_pulse_hw PRIVATE pulse_core)
+
+    add_executable(test_pulse_params tests/test_pulse_params.cpp)
+    target_include_directories(test_pulse_params PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(test_pulse_params PRIVATE -Wall -Wextra -Wshadow)
+    endif()
 endif()
 
 option(PULSE_BUILD_PLUGIN "Build JUCE VST3 / Standalone plugin" ON)
@@ -92,7 +99,8 @@ if(PULSE_BUILD_PLUGIN)
     set(PULSE_PLUGIN_SOURCES
         src/PluginProcessor.cpp
         src/PluginEditor.cpp
-        src/ui/PulsePanel.cpp)
+        src/ui/PulsePanel.cpp
+        src/ui/PulseEditorDeck.cpp)
 
     target_sources(OpenAMPulse PRIVATE ${PULSE_PLUGIN_SOURCES})
     target_include_directories(OpenAMPulse PRIVATE src)
