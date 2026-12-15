@@ -1,0 +1,129 @@
+# OpenAM-Pulse — Hardware-Level Waldorf Pulse / Pulse+ Synthesizer Emulator (VST3 / Standalone)
+cmake_minimum_required(VERSION 3.22)
+
+if(APPLE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
+    if(NOT CMAKE_OSX_ARCHITECTURES)
+        set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
+    endif()
+endif()
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PULSE_VERSION LIMIT_COUNT 1)
+string(STRIP "${PULSE_VERSION}" PULSE_VERSION)
+
+project(OpenAMPulse VERSION ${PULSE_VERSION} LANGUAGES C CXX)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Pure C++17 Dual-MC68HC11E1 hardware emulator + analog DSP core (zero JUCE dependency)
+add_library(pulse_core STATIC
+    emu/Cpu68hc11.cpp
+    emu/PulseBoard.cpp
+    dsp/PulseAnalogEngine.cpp)
+target_include_directories(pulse_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+if(MSVC)
+    target_compile_options(pulse_core PRIVATE /O2 /W3)
+else()
+    target_compile_options(pulse_core PRIVATE -O3 -Wall -Wextra)
+endif()
+
+option(PULSE_BUILD_TESTS "Build MC68HC11E1 CPU, analog DSP, and hardware ROM tests" ON)
+if(PULSE_BUILD_TESTS)
+    add_executable(test_68hc11 tests/test_68hc11.cpp)
+    target_link_libraries(test_68hc11 PRIVATE pulse_core)
+
+    add_executable(test_pulse_dsp tests/test_pulse_dsp.cpp)
+    target_link_libraries(test_pulse_dsp PRIVATE pulse_core)
+
+    add_executable(test_pulse_hw tests/test_pulse_hw.cpp)
+    target_link_libraries(test_pulse_hw PRIVATE pulse_core)
+endif()
+
+option(PULSE_BUILD_PLUGIN "Build JUCE VST3 / Standalone plugin" ON)
+if(PULSE_BUILD_PLUGIN)
+    set(PULSE_JUCE_DIR "" CACHE PATH "Path to local JUCE 8 checkout (empty: fetch from GitHub)")
+    if(PULSE_JUCE_DIR)
+        add_subdirectory(${PULSE_JUCE_DIR} juce)
+    else()
+        include(FetchContent)
+        FetchContent_Declare(juce
+            GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+            GIT_TAG 8.0.9
+            GIT_SHALLOW TRUE)
+        FetchContent_MakeAvailable(juce)
+    endif()
+
+    set(PULSE_FORMATS "" CACHE STRING "Plugin formats (default: VST3 Standalone; AU on macOS; LV2 on Linux)")
+    if(PULSE_FORMATS)
+        set(FORMATS ${PULSE_FORMATS})
+    else()
+        set(FORMATS VST3 Standalone)
+        if(APPLE)
+            list(APPEND FORMATS AU)
+        elseif(UNIX)
+            list(APPEND FORMATS LV2)
+        endif()
+    endif()
+
+    juce_add_plugin(OpenAMPulse
+        PRODUCT_NAME "OpenAM-Pulse"
+        COMPANY_NAME "Alan Marcero"
+        BUNDLE_ID "com.alanmarcero.openampulse"
+        PLUGIN_MANUFACTURER_CODE Amrc
+        PLUGIN_CODE Puls
+        FORMATS ${FORMATS}
+        IS_SYNTH TRUE
+        NEEDS_MIDI_INPUT TRUE
+        NEEDS_MIDI_OUTPUT TRUE
+        IS_MIDI_EFFECT FALSE
+        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+        COPY_PLUGIN_AFTER_BUILD FALSE
+        VST3_CATEGORIES Instrument Synth
+        AU_MAIN_TYPE kAudioUnitType_MusicDevice
+        LV2URI "https://github.com/alanmarcero/OpenAM-Pulse"
+        MICROPHONE_PERMISSION_ENABLED FALSE)
+
+    set(PULSE_PLUGIN_SOURCES
+        src/PluginProcessor.cpp
+        src/PluginEditor.cpp
+        src/ui/PulsePanel.cpp)
+
+    target_sources(OpenAMPulse PRIVATE ${PULSE_PLUGIN_SOURCES})
+    target_include_directories(OpenAMPulse PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} src)
+    target_compile_definitions(OpenAMPulse PUBLIC
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+        JUCE_REPORT_APP_USAGE=0)
+    target_link_libraries(OpenAMPulse
+        PRIVATE
+            pulse_core
+            juce::juce_audio_utils
+        PUBLIC
+            juce::juce_recommended_config_flags)
+
+    option(PULSE_SNAPSHOT "Build headless UI screenshot and verification tool" ON)
+    if(PULSE_SNAPSHOT)
+        juce_add_console_app(OpenAmPulseShot PRODUCT_NAME "OpenAmPulseShot")
+        target_sources(OpenAmPulseShot PRIVATE tools/snapshot.cpp ${PULSE_PLUGIN_SOURCES})
+        target_include_directories(OpenAmPulseShot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} src)
+        target_compile_definitions(OpenAmPulseShot PRIVATE
+            JUCE_WEB_BROWSER=0
+            JUCE_USE_CURL=0
+            JUCE_DISPLAY_SPLASH_SCREEN=0
+            JUCE_REPORT_APP_USAGE=0
+            JUCE_STANDALONE_APPLICATION=1
+            JucePlugin_Build_Standalone=0
+            JUCE_MODAL_LOOPS_PER_PERFORM=1
+            JUCE_MODAL_LOOPS_PERMITTED=1)
+        target_link_libraries(OpenAmPulseShot PRIVATE
+            pulse_core
+            juce::juce_audio_utils
+            juce::juce_recommended_config_flags)
+    endif()
+endif()
