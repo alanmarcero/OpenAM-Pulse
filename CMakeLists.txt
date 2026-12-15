@@ -24,10 +24,12 @@ add_library(pulse_core STATIC
     emu/Cpu68hc11.cpp
     emu/PulseBoard.cpp
     dsp/PulseAnalogEngine.cpp)
-target_include_directories(pulse_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 if(MSVC)
+    target_include_directories(pulse_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(pulse_core PRIVATE /O2 /W3)
 else()
+    # -iquote prevents the repo VERSION file from shadowing C++ <version> on case-insensitive macOS/APFS
+    target_compile_options(pulse_core PUBLIC -iquote ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(pulse_core PRIVATE -O3 -Wall -Wextra)
 endif()
 
@@ -93,7 +95,7 @@ if(PULSE_BUILD_PLUGIN)
         src/ui/PulsePanel.cpp)
 
     target_sources(OpenAMPulse PRIVATE ${PULSE_PLUGIN_SOURCES})
-    target_include_directories(OpenAMPulse PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} src)
+    target_include_directories(OpenAMPulse PRIVATE src)
     target_compile_definitions(OpenAMPulse PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
@@ -111,7 +113,7 @@ if(PULSE_BUILD_PLUGIN)
     if(PULSE_SNAPSHOT)
         juce_add_console_app(OpenAmPulseShot PRODUCT_NAME "OpenAmPulseShot")
         target_sources(OpenAmPulseShot PRIVATE tools/snapshot.cpp ${PULSE_PLUGIN_SOURCES})
-        target_include_directories(OpenAmPulseShot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} src)
+        target_include_directories(OpenAmPulseShot PRIVATE src)
         target_compile_definitions(OpenAmPulseShot PRIVATE
             JUCE_WEB_BROWSER=0
             JUCE_USE_CURL=0

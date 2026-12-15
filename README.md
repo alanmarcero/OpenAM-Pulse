@@ -40,10 +40,11 @@ You can also load any compatible 32 KB Pulse or Pulse+ EPROM at runtime using th
 
 ![OpenAM-Pulse running Waldorf Pulse+ OS v2.01 in Shift Page 2 Oscillator PWM mode](docs/screenshots/pulse_plus_shift.png)
 
-- Switch live between **Waldorf Pulse OS v2.01** and **Waldorf Pulse+ OS v2.01** (routing DAW audio input through the Pulse+ External Audio In VCA into the Moog Ladder Filter) from the top bar.
-- Click the 3-digit 7-segment display or patch banner to open the 100-patch browser (40 User RAM `P01..P40`, 59 Factory ROM `P41..P99`, and `Prn` random patch generator).
-- Click any cell in the 6x6x2 silkscreen matrix to jump directly to that row and Page 1 / Page 2 (Shift); control the 6 fluted knobs via mouse drag or scroll wheel (Shift-drag for fine adjustment, double-click to center) and press `DOWN`, `UP`, `MODE`, and `SHIFT`.
-- Live triggered dual-trace oscilloscope, 24 dB/oct ladder filter frequency response curve, `E1/E2/L1/L2` modulation bars, stereo LED meters, `.syx` import/export, DAW automation bridged over Pulse MIDI CCs, and a playable 49-key C2-C6 mouse and QWERTY keyboard with Pitch and Mod wheels.
+- Faithful 1995 Waldorf Pulse / Pulse+ 2U matte slate-navy Nextel faceplate with the coral-orange double-ellipse `MOD SOURCES` / `DESTINATIONS` chart, mitered 3-digit red 7-segment display and `MIDI` LED, coral pulse-spike `Pulse` / `Pulse+` and `waldorf` badges, round `Store`/`Compare` buttons, tall capsule `Mode / Dump` button, cyan-blue `Shift` button, and 6 vertical matrix row LEDs.
+- Switch live between **Waldorf Pulse OS v2.01** and **Waldorf Pulse+ OS v2.01** (routing DAW audio input through the Pulse+ External Audio In VCA into the Moog Ladder Filter) from the top utility bar.
+- Click the 3-digit 7-segment display or top patch bar (`<` / `>`) to browse all 100 patches (40 User RAM `P01..P40`, 59 Factory ROM `P41..P99`, and `Prn` random patch generator).
+- Click any cell in the authentic 6-row Waldorf silkscreen matrix (`OSC1`, L-shaped `OSC2`, `OSC3`, `MIX`, `ENV1/2`, `MOD`, `ARP`, `GLB`, `VCF`, `VCA`) to jump directly to that row and Page 1 / Page 2 (Shift); control the iconic signal-red Knob 1 and 5 matte slate-grey knobs via mouse drag or scroll wheel (Shift-drag for fine adjustment, double-click to center).
+- Recessed smoked-glass telemetry strip with live dual-trace analog oscilloscope, 24 dB/oct cyan Moog ladder filter response curve, live `O1..O3`/`NOISE`/`GATE`/`SYNC`/`EXT IN` indicators, and `E1/E2/L1/L2` segmented LED meters, paired with a Pulse-styled coral-arc Pitch/Mod wheel bay and playable 49-key `C2-C6` mouse and QWERTY keybed.
 
 ## Hardware verification
 

@@ -42,7 +42,7 @@ OpenAmPulseEditor::OpenAmPulseEditor(OpenAmPulseProcessor& proc)
 {
     addAndMakeVisible(panel_);
     setResizable(true, true);
-    setResizeLimits(960, 540, 2160, 1260);
+    setResizeLimits(960, 540, 2160, 1215);
     getConstrainer()->setFixedAspectRatio(double(pulseui::PulsePanel::kLogicalW) /
                                           double(pulseui::PulsePanel::kLogicalH));
     setSize(pulseui::PulsePanel::kLogicalW, pulseui::PulsePanel::kLogicalH);
