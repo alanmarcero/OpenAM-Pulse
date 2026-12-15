@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include "PulseParams.h"
 #include "dsp/PulseAnalogEngine.h"
 #include "emu/PulseBoard.h"
 
@@ -24,6 +25,8 @@ public:
         double cutoffHz = 1000.0;
         double resonanceK = 0.0;
         std::array<uint8_t, 6> pots{ 128, 128, 128, 128, 128, 128 };
+        std::array<uint8_t, 128> ccValues{};
+        pulseparams::GlobalState globals{};
         float masterGain = 0.85f;
         float pitchBend = 0.0f;
         float modWheel = 0.0f;
@@ -32,6 +35,14 @@ public:
         bool usingPulsePlus = false;
         std::string romStatus;
         std::array<bool, 128> heldNotes{};
+
+        int getParamValue(pulseparams::ParamId id) const {
+            const auto& s = pulseparams::spec(id);
+            if (s.cc == pulseparams::kNoCc) {
+                return pulseparams::readGlobalParam(globals, id);
+            }
+            return pulseparams::clampParam(s, int(ccValues[s.cc]));
+        }
     };
 
     OpenAmPulseProcessor();
@@ -69,6 +80,8 @@ public:
     void uiSelectMatrixRow(uint8_t row, bool page2);
     void uiSelectProgram(int program0to99);
     void uiSendMidiCC(uint8_t cc, uint8_t value0to127);
+    void uiSetParam(pulseparams::ParamId id, int rawValue);
+    void uiRequestHardwareSync();
     void uiNoteOn(int midiNote, uint8_t velocity = 105);
     void uiNoteOff(int midiNote);
     void uiSetPitchBend(float normMinus1To1);
@@ -80,6 +93,9 @@ public:
     bool uiLoadSysexFile(const juce::File& file);
     bool uiSaveSysexDump(const juce::File& file);
 
+    bool isEditorExpanded() const { return editorExpanded_.load(); }
+    void setEditorExpanded(bool expanded) { editorExpanded_.store(expanded); }
+
     // Parameter value tree for DAW automation
     juce::AudioProcessorValueTreeState& apvts() { return apvts_; }
 
@@ -90,6 +106,8 @@ private:
         PotValue,
         SelectRowPage,
         MidiBytes,
+        SetParam,
+        RequestSync,
         SwitchRom,
         Reboot,
         LoadRomBytes
@@ -107,6 +125,9 @@ private:
     bool tryReadFile(const juce::File& f, std::vector<uint8_t>& out);
     bool bootSelectedRom(bool preserveNvram);
     void pushCmd(UiCmd cmd);
+    void applyParamToHardware(pulseparams::ParamId id, int rawValue);
+    void sendHardwareSyncRequests();
+    void mirrorIncomingMidi(const uint8_t* data, size_t len);
     void processUiCommands();
     void pollDawAutomation();
     void publishSnapshot();
@@ -131,10 +152,16 @@ private:
     int pendingPageTarget_ = -1;
     int pendingStepCooldown_ = 0;
 
-    // DAW automation change tracking
+    // Live 68-param CC mirror + Global SysEx state (audio-thread owned under hwMutex_)
+    std::array<uint8_t, 128> ccState_{};
+    pulseparams::GlobalState globals_{};
+    int lastSyncedProgram_ = -1;
+    int pendingSyncDelaySamples_ = 0;
+    int suppressSyncMidiOutSamples_ = 0;
+
+    // DAW automation change tracking (all 72 Pulse/Pulse+ parameters)
     struct AutoParam {
-        const char* id;
-        uint8_t cc;
+        pulseparams::ParamId paramId = pulseparams::ParamId::Cutoff;
         std::atomic<float>* raw = nullptr;
         int lastSent = -1;
     };
@@ -149,6 +176,7 @@ private:
     mutable std::mutex snapMutex_;
     UiSnapshot snapshot_;
     std::atomic<int> currentProgram_{ 0 };
+    std::atomic<bool> editorExpanded_{ true };
 
     // Live performance telemetry
     std::array<bool, 128> heldNotes_{};
@@ -156,11 +184,14 @@ private:
     float modWheelNorm_ = 0.0f;
     double sampleRate_ = 48000.0;
 
-    // Captured MIDI SysEx dump buffer
+    // Captured MIDI SysEx dump & streaming MIDI Out parser state
     std::mutex sysexMutex_;
     std::vector<uint8_t> lastSysexDump_;
     bool capturingSysex_ = false;
     std::vector<uint8_t> sysexAccum_;
+    uint8_t txRunningStatus_ = 0;
+    uint8_t txDataBytes_[2]{ 0, 0 };
+    int txDataCount_ = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenAmPulseProcessor)
 };

@@ -22,9 +22,7 @@ namespace pal {
     constexpr uint32_t kDeckBot       = 0xFF131A25;
     constexpr uint32_t kCoral         = 0xFFE6704B;
     constexpr uint32_t kCoralBright   = 0xFFFF8860;
-    constexpr uint32_t kRedKnobTop    = 0xFFF23426;
     constexpr uint32_t kRedKnobMid    = 0xFFDC221A;
-    constexpr uint32_t kRedKnobBot    = 0xFF8A130F;
     constexpr uint32_t kShiftBlueTop  = 0xFF22B2E8;
     constexpr uint32_t kShiftBlueMid  = 0xFF0D8EC2;
     constexpr uint32_t kShiftBlueBot  = 0xFF085D82;
@@ -42,6 +40,7 @@ namespace pal {
 enum class ValFmt : uint8_t {
     Unipolar127,
     Bipolar64,
+    Tune32,
     Semi48,
     Osc1Shape,
     Osc2Shape,
@@ -73,11 +72,11 @@ struct MatrixCellMeta {
 static constexpr MatrixCellMeta kMatrix[6][6] = {
     // Row 0: OSC1 / OSC2 / OSC3
     {
-        { "O1 SEMI",  "O1 TUNE",  "Semitone", "Tune",     0x00, 0x01, ValFmt::Semi48,      ValFmt::Bipolar64 },
+        { "O1 SEMI",  "O1 TUNE",  "Semitone", "Tune",     0x00, 0x01, ValFmt::Semi48,      ValFmt::Tune32 },
         { "O1 SHAPE", "O1 PW",    "Shape",    "PW",       0x02, 0x03, ValFmt::Osc1Shape,   ValFmt::Unipolar127 },
-        { "O2 SEMI",  "O2 TUNE",  "Semitone", "Tune",     0x04, 0x05, ValFmt::Semi48,      ValFmt::Bipolar64 },
+        { "O2 SEMI",  "O2 TUNE",  "Semitone", "Tune",     0x04, 0x05, ValFmt::Semi48,      ValFmt::Tune32 },
         { "O2 SHAPE", "O2 PW",    "Shape",    "PW",       0x06, 0x07, ValFmt::Osc2Shape,   ValFmt::Unipolar127 },
-        { "O3 SEMI",  "O3 TUNE",  "Semitone", "Tune",     0x0A, 0x0B, ValFmt::Semi48,      ValFmt::Bipolar64 },
+        { "O3 SEMI",  "O3 TUNE",  "Semitone", "Tune",     0x0A, 0x0B, ValFmt::Semi48,      ValFmt::Tune32 },
         { "O3 SHAPE", "O3 SHAPE", "Shape",    nullptr,    0x0C, 0x0C, ValFmt::Osc3Shape,   ValFmt::Osc3Shape }
     },
     // Row 1: LFO / SYNC / MIX
@@ -187,7 +186,7 @@ bool isBlackKey(int note) {
 }
 
 bool isBipolarFmt(ValFmt f) {
-    return f == ValFmt::Bipolar64 || f == ValFmt::Semi48;
+    return f == ValFmt::Bipolar64 || f == ValFmt::Tune32 || f == ValFmt::Semi48;
 }
 
 // Draws a crisp horizontal Waldorf silkscreen dual-page label ("Page1 / Page2")
@@ -282,14 +281,51 @@ void drawSlantedTag(juce::Graphics& g, juce::Rectangle<float> box, float tagW,
 
 } // namespace
 
-PulsePanel::PulsePanel(OpenAmPulseProcessor& proc) : proc_(proc) {
+PulsePanel::PulsePanel(OpenAmPulseProcessor& proc)
+    : proc_(proc), editorExpanded_(proc.isEditorExpanded())
+{
     buildNextelTexture();
     refreshSnapshot();
     startTimerHz(30);
 }
 
 PulsePanel::~PulsePanel() {
+    isDestroying_ = true;
     stopTimer();
+    if (popupMenuOpen_) {
+        popupMenuOpen_ = false;
+        juce::PopupMenu::dismissAllActiveMenus();
+    }
+    fileChooser_.reset();
+    releaseActiveMouseInteractions();
+}
+
+void PulsePanel::releaseActiveMouseInteractions() {
+    if (heldHwBtn_ >= 0) {
+        proc_.uiSetButton(static_cast<pulse::PulseBoard::Button>(heldHwBtn_), false);
+        heldHwBtn_ = -1;
+    }
+    if (dragPitch_) {
+        dragPitch_ = false;
+        proc_.uiSetPitchBend(0.0f);
+    }
+    dragPotIdx_ = -1;
+    dragEditorSlot_ = -1;
+    dragMaster_ = false;
+    dragMod_ = false;
+    if (mouseMidiNote_ >= 0) {
+        proc_.uiNoteOff(mouseMidiNote_);
+        mouseMidiNote_ = -1;
+    }
+}
+
+void PulsePanel::setEditorExpanded(bool expanded) {
+    if (editorExpanded_ == expanded) return;
+    editorExpanded_ = expanded;
+    proc_.setEditorExpanded(expanded);
+    dragEditorSlot_ = -1;
+    hoverEditorSlot_ = -1;
+    repaint();
 }
 
 void PulsePanel::buildNextelTexture() {
@@ -329,35 +365,50 @@ void PulsePanel::timerCallback() {
 
 juce::Point<float> PulsePanel::toLogical(juce::Point<float> p) const {
     const float sx = float(kLogicalW) / std::max(1.0f, float(getWidth()));
-    const float sy = float(kLogicalH) / std::max(1.0f, float(getHeight()));
+    const float sy = float(currentLogicalH()) / std::max(1.0f, float(getHeight()));
     return { p.x * sx, p.y * sy };
 }
 
-// --- Logical Layout Geometry (1440 x 810, 16:9) ---
+juce::Rectangle<int> PulsePanel::logicalToScreenRect(juce::Rectangle<float> lr) const {
+    const float sx = float(getWidth()) / float(kLogicalW);
+    const float sy = float(getHeight()) / float(currentLogicalH());
+    const juce::Rectangle<int> local(
+        int(std::floor(lr.getX() * sx)),
+        int(std::floor(lr.getY() * sy)),
+        std::max(1, int(std::ceil(lr.getWidth() * sx))),
+        std::max(1, int(std::ceil(lr.getHeight() * sy))));
+    return localAreaToGlobal(local);
+}
+
+// --- Logical Layout Geometry (1440 x 810 compact / 1440 x 1260 expanded) ---
 
 juce::Rectangle<float> PulsePanel::getFwPillRect(bool isPlus) const {
-    return isPlus ? juce::Rectangle<float>(330.0f, 8.0f, 88.0f, 30.0f)
-                  : juce::Rectangle<float>(242.0f, 8.0f, 88.0f, 30.0f);
+    return isPlus ? juce::Rectangle<float>(298.0f, 8.0f, 86.0f, 30.0f)
+                  : juce::Rectangle<float>(216.0f, 8.0f, 82.0f, 30.0f);
 }
 
 juce::Rectangle<float> PulsePanel::getPatchBannerRect() const {
-    return { 436.0f, 8.0f, 220.0f, 30.0f };
+    return { 398.0f, 8.0f, 200.0f, 30.0f };
 }
 
 juce::Rectangle<float> PulsePanel::getPatchStepRect(bool next) const {
-    return next ? juce::Rectangle<float>(680.0f, 8.0f, 24.0f, 30.0f)
-                : juce::Rectangle<float>(656.0f, 8.0f, 24.0f, 30.0f);
+    return next ? juce::Rectangle<float>(620.0f, 8.0f, 22.0f, 30.0f)
+                : juce::Rectangle<float>(598.0f, 8.0f, 22.0f, 30.0f);
+}
+
+juce::Rectangle<float> PulsePanel::getEditorToggleRect() const {
+    return { 654.0f, 8.0f, 78.0f, 30.0f };
 }
 
 juce::Rectangle<float> PulsePanel::getTopBtnRect(int idx) const {
-    static constexpr float kWidths[5] = { 78.0f, 78.0f, 76.0f, 44.0f, 64.0f };
-    float x = 720.0f;
+    static constexpr float kWidths[5] = { 72.0f, 72.0f, 72.0f, 40.0f, 58.0f };
+    float x = 740.0f;
     for (int i = 0; i < idx; ++i) x += kWidths[i] + 6.0f;
     return { x, 8.0f, kWidths[idx], 30.0f };
 }
 
 juce::Rectangle<float> PulsePanel::getMasterKnobRect() const {
-    return { 1340.0f, 8.0f, 30.0f, 30.0f };
+    return { 1336.0f, 8.0f, 30.0f, 30.0f };
 }
 
 juce::Rectangle<float> PulsePanel::getDisplayWindowRect() const {
@@ -416,6 +467,13 @@ bool PulsePanel::cellHasPage2(int row, int col) const {
 }
 
 int PulsePanel::getLiveParamVal(int row, int col, bool page2) const {
+    if (row == 1 && col == 4 && page2 && snap_.usingPulsePlus) {
+        return int(snap_.ccValues[49]);
+    }
+    if (row == 3 && col >= 3 && col <= 5) {
+        const int slot = int(snap_.hw.patchRam[0x4E]) & 3;
+        return int(snap_.ccValues[size_t(108 + slot * 3 + (col - 3))]);
+    }
     const auto& m = kMatrix[row][col];
     const uint8_t off = page2 ? m.p2Ram : m.p1Ram;
     if (off < snap_.hw.patchRam.size()) {
@@ -433,35 +491,33 @@ juce::String PulsePanel::formatParamValue(int row, int col, bool page2, int v) c
             const int s = v - 64;
             return s > 0 ? ("+" + juce::String(s)) : juce::String(s);
         }
+        case ValFmt::Tune32: {
+            const int s = (std::clamp(v, 0, 127) >> 1) - 32;
+            return s > 0 ? ("+" + juce::String(s)) : juce::String(s);
+        }
         case ValFmt::Semi48: {
             const int s = v - 64;
             return (s > 0 ? "+" : "") + juce::String(s);
         }
         case ValFmt::Osc1Shape: {
-            static constexpr const char* kS[4] = { "PLS", "SAW", "TRI", "TR2" };
-            return kS[v & 3];
+            static constexpr const char* kS[3] = { "PLS", "SAW", "TRI" };
+            return kS[std::clamp(v, 0, 2)];
         }
         case ValFmt::Osc2Shape: {
             static constexpr const char* kS[4] = { "PLS", "SAW", "TRI", "CRS" };
             return kS[v & 3];
         }
         case ValFmt::Osc3Shape: {
-            static constexpr const char* kS[4] = { "PLS", "SAW", "TRI", "OFF" };
-            return kS[v & 3];
+            static constexpr const char* kS[3] = { "PLS", "SAW", "TRI" };
+            return kS[std::clamp(v, 0, 2)];
         }
         case ValFmt::OnOff: return v != 0 ? "ON" : "OFF";
-        case ValFmt::Lfo1Wave: {
-            static constexpr const char* kW[5] = { "SIN", "TRI", "SAW", "PLS", "S&H" };
-            return kW[std::clamp(v, 0, 4)];
-        }
-        case ValFmt::EnvTrig: {
-            static constexpr const char* kT[4] = { "SGL", "SGR", "MLT", "MLR" };
-            return kT[v & 3];
-        }
-        case ValFmt::GlideMode: {
-            static constexpr const char* kG[3] = { "OFF", "ON", "FGR" };
-            return kG[std::clamp(v, 0, 2)];
-        }
+        case ValFmt::Lfo1Wave:
+            return pulseparams::kLfo1ShapeShort[std::clamp(v, 0, 7)];
+        case ValFmt::EnvTrig:
+            return pulseparams::kEnvTrigShort[v & 3];
+        case ValFmt::GlideMode:
+            return v != 0 ? "LEG" : "NORM";
         case ValFmt::ModUnit: return "M" + juce::String((v & 3) + 1);
         case ValFmt::ModSrc:  return kModSrcShort[v & 15];
         case ValFmt::ModDest: return kModDestShort[v & 15];
@@ -469,12 +525,10 @@ juce::String PulsePanel::formatParamValue(int row, int col, bool page2, int v) c
             static constexpr const char* kA[3] = { "OFF", "ON", "HLD" };
             return kA[std::clamp(v, 0, 2)];
         }
-        case ValFmt::ArpMode: {
-            static constexpr const char* kM[4] = { "UP", "DWN", "ALT", "RND" };
-            return kM[v & 3];
-        }
+        case ValFmt::ArpMode:
+            return pulseparams::kArpModeShort[std::clamp(v, 0, 6)];
         case ValFmt::ArpRange: return juce::String(std::clamp(v + 1, 1, 10)) + "O";
-        case ValFmt::ArpTempo: return juce::String(48 + v * 2);
+        case ValFmt::ArpTempo: return v == 0 ? "EXT" : juce::String(48 + (v - 1) * 2);
     }
     return juce::String(v);
 }
@@ -499,7 +553,7 @@ void PulsePanel::drawChassisAndEars(juce::Graphics& g) const {
     g.fillRect(plate);
 
     // Lower telemetry + keyboard Nextel housing
-    const juce::Rectangle<float> deck(44.0f, 484.0f, float(kLogicalW) - 88.0f, float(kLogicalH) - 484.0f);
+    const juce::Rectangle<float> deck(44.0f, 484.0f, float(kLogicalW) - 88.0f, float(kCompactH) - 484.0f);
     juce::ColourGradient deckGrad(juce::Colour(pal::kDeckTop), 0.0f, deck.getY(),
                                   juce::Colour(pal::kDeckBot), 0.0f, deck.getBottom(), false);
     g.setGradientFill(deckGrad);
@@ -508,7 +562,7 @@ void PulsePanel::drawChassisAndEars(juce::Graphics& g) const {
     // Cached fine Nextel powder-coat grain tiled over faceplate & performance deck
     if (nextelTile_.isValid()) {
         g.setTiledImageFill(nextelTile_, 0, 0, 1.0f);
-        g.fillRect(44.0f, 46.0f, float(kLogicalW) - 88.0f, float(kLogicalH) - 46.0f);
+        g.fillRect(44.0f, 46.0f, float(kLogicalW) - 88.0f, float(kCompactH) - 46.0f);
     }
 
     // Crisp horizontal machined seam between 2U rack faceplate and lower keyboard unit
@@ -548,7 +602,7 @@ void PulsePanel::drawChassisAndEars(juce::Graphics& g) const {
         }
 
         // Lower beveled Waldorf keyboard end cheek (smooth industrial gunmetal-slate)
-        const juce::Rectangle<float> cheek(x, 486.0f, 44.0f, float(kLogicalH) - 486.0f);
+        const juce::Rectangle<float> cheek(x, 486.0f, 44.0f, float(kCompactH) - 486.0f);
         juce::ColourGradient cheekGrad(juce::Colour(isLeft ? 0xFF232C3B : 0xFF141B25), x, 486.0f,
                                        juce::Colour(isLeft ? 0xFF141B25 : 0xFF232C3B), x + 44.0f, 486.0f, false);
         g.setGradientFill(cheekGrad);
@@ -559,9 +613,9 @@ void PulsePanel::drawChassisAndEars(juce::Graphics& g) const {
         // Recessed inner seam separating side rails from main faceplate
         const float seamX = isLeft ? 44.0f : float(kLogicalW) - 44.0f;
         g.setColour(juce::Colour(0xFF080B10));
-        g.drawVerticalLine(int(seamX), 46.0f, float(kLogicalH));
+        g.drawVerticalLine(int(seamX), 46.0f, float(kCompactH));
         g.setColour(juce::Colour(0x20FFFFFF));
-        g.drawVerticalLine(int(seamX + (isLeft ? 1.0f : -1.0f)), 46.0f, float(kLogicalH));
+        g.drawVerticalLine(int(seamX + (isLeft ? 1.0f : -1.0f)), 46.0f, float(kCompactH));
     };
     drawSideRails(0.0f, true);
     drawSideRails(float(kLogicalW) - 44.0f, false);
@@ -668,6 +722,37 @@ void PulsePanel::drawTopHeaderBar(juce::Graphics& g) const {
     drawStepArrow(prevR, false, hoverPatchStep_ == 0);
     drawStepArrow(nextR, true,  hoverPatchStep_ == 1);
 
+    // Additive Full Parameter Editor Toggle Button
+    {
+        const auto er = getEditorToggleRect();
+        const bool active = editorExpanded_;
+        const bool hov = hoverEditorToggle_;
+        juce::ColourGradient eg(
+            juce::Colour(active ? (hov ? 0xFF4C3031 : 0xFF3E292A) : (hov ? 0xFF2B3647 : 0xFF1D2532)),
+            er.getX(), er.getY(),
+            juce::Colour(active ? 0xFF241920 : 0xFF131922),
+            er.getX(), er.getBottom(), false);
+        g.setGradientFill(eg);
+        g.fillRoundedRectangle(er, 4.5f);
+        g.setColour(juce::Colour(active ? pal::kCoral : (hov ? pal::kHairlineLit : pal::kHairline)));
+        g.drawRoundedRectangle(er, 4.5f, active ? 1.15f : 1.0f);
+
+        g.setColour(juce::Colour(active ? pal::kCoralBright : pal::kSilkWhite));
+        g.setFont(juce::FontOptions(9.8f, juce::Font::bold));
+        g.drawText("EDITOR", er.withTrimmedRight(15.0f).withTrimmedLeft(4.0f),
+                   juce::Justification::centred, false);
+
+        // Crisp vector expand/collapse chevron
+        const float cx = er.getRight() - 11.0f;
+        const float cy = er.getCentreY();
+        const float dir = active ? -1.0f : 1.0f;
+        juce::Path chev;
+        chev.startNewSubPath(cx - 3.5f, cy - dir * 1.8f);
+        chev.lineTo(cx, cy + dir * 2.2f);
+        chev.lineTo(cx + 3.5f, cy - dir * 1.8f);
+        g.strokePath(chev, juce::PathStrokeType(1.5f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+    }
+
     // Utility Action Buttons
     static constexpr const char* kBtnLabels[5] = { "LOAD ROM", "LOAD .SYX", "SAVE .SYX", "Prn", "REBOOT" };
     for (int i = 0; i < 5; ++i) {
@@ -681,25 +766,25 @@ void PulsePanel::drawTopHeaderBar(juce::Graphics& g) const {
         g.setColour(juce::Colour(isRnd ? pal::kCoral : (hov ? pal::kHairlineLit : pal::kHairline)));
         g.drawRoundedRectangle(r, 4.5f, 1.0f);
         g.setColour(juce::Colour(isRnd ? pal::kCoralBright : pal::kSilkWhite));
-        g.setFont(juce::FontOptions(9.8f, juce::Font::bold));
+        g.setFont(juce::FontOptions(9.6f, juce::Font::bold));
         g.drawText(kBtnLabels[i], r, juce::Justification::centred, false);
     }
 
     // Live Hardware Status Indicator (68HC11E1)
-    drawJewelLed(g, { 1102.0f, 23.0f }, 4.2f, snap_.hw.bootComplete,
+    drawJewelLed(g, { 1094.0f, 23.0f }, 4.2f, snap_.hw.bootComplete,
                  juce::Colour(pal::kEmerald), juce::Colour(0xFF3A2416));
     g.setColour(snap_.hw.bootComplete ? juce::Colour(pal::kSilkMid) : juce::Colour(pal::kAmber));
     g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-    g.drawText(snap_.hw.bootComplete ? "68HC11E1" : "NO ROM", 1113, 14, 72, 18,
+    g.drawText(snap_.hw.bootComplete ? "68HC11E1" : "NO ROM", 1105, 14, 72, 18,
                juce::Justification::centredLeft, false);
 
     // Stereo LED Level Meter
-    drawStereoMeters(g, { 1190.0f, 11.0f, 112.0f, 24.0f });
+    drawStereoMeters(g, { 1184.0f, 11.0f, 112.0f, 24.0f });
 
     // Master Output Knob + Live dB Telemetry
     g.setColour(juce::Colour(pal::kSilkMid));
     g.setFont(juce::FontOptions(9.2f, juce::Font::bold));
-    g.drawText("OUT", 1308, 14, 28, 18, juce::Justification::centredRight, false);
+    g.drawText("OUT", 1302, 14, 28, 18, juce::Justification::centredRight, false);
 
     const auto mr = getMasterKnobRect();
     const float cx = mr.getCentreX();
@@ -730,7 +815,7 @@ void PulsePanel::drawTopHeaderBar(juce::Graphics& g) const {
     const juce::String dbStr = (db <= -59.0f) ? "-inf dB" : juce::String::formatted("%.1f dB", db);
     g.setColour(juce::Colour(pal::kSilkMid));
     g.setFont(juce::FontOptions(9.5f, juce::Font::plain));
-    g.drawText(dbStr, 1375, 14, 52, 18, juce::Justification::centredLeft, false);
+    g.drawText(dbStr, 1372, 14, 54, 18, juce::Justification::centredLeft, false);
 }
 
 void PulsePanel::drawStereoMeters(juce::Graphics& g, juce::Rectangle<float> r) const {
@@ -1468,17 +1553,19 @@ void PulsePanel::drawKnobsStrip(juce::Graphics& g) const {
 
         float norm01 = float(rawVal) / 127.0f;
         switch (fmt) {
-            case ValFmt::Osc1Shape: norm01 = float(std::clamp(rawVal, 0, 2)) / 2.0f; break;
+            case ValFmt::Osc1Shape:
+            case ValFmt::Osc3Shape: norm01 = float(std::clamp(rawVal, 0, 2)) / 2.0f; break;
             case ValFmt::Osc2Shape:
-            case ValFmt::Osc3Shape:
             case ValFmt::EnvTrig:   norm01 = float(std::clamp(rawVal, 0, 3)) / 3.0f; break;
-            case ValFmt::OnOff:     norm01 = (rawVal != 0) ? 1.0f : 0.0f; break;
-            case ValFmt::Lfo1Wave:  norm01 = float(std::clamp(rawVal, 0, 4)) / 4.0f; break;
-            case ValFmt::GlideMode:
+            case ValFmt::OnOff:
+            case ValFmt::GlideMode: norm01 = (rawVal != 0) ? 1.0f : 0.0f; break;
+            case ValFmt::Lfo1Wave:  norm01 = float(std::clamp(rawVal, 0, 7)) / 7.0f; break;
             case ValFmt::ArpActive: norm01 = float(std::clamp(rawVal, 0, 2)) / 2.0f; break;
-            case ValFmt::ModUnit:
-            case ValFmt::ArpMode:   norm01 = float(rawVal & 3) / 3.0f; break;
+            case ValFmt::ModUnit:   norm01 = float(rawVal & 3) / 3.0f; break;
+            case ValFmt::ArpMode:   norm01 = float(std::clamp(rawVal, 0, 6)) / 6.0f; break;
             case ValFmt::ArpRange:  norm01 = float(std::clamp(rawVal, 0, 9)) / 9.0f; break;
+            case ValFmt::ModSrc:
+            case ValFmt::ModDest:   norm01 = float(std::clamp(rawVal, 0, 15)) / 15.0f; break;
             default:
                 if (meta.p1Ram == 0xFF) norm01 = float(snap_.pots[size_t(col)]) / 255.0f;
                 break;
@@ -1945,7 +2032,7 @@ void PulsePanel::drawKeybed(juce::Graphics& g, juce::Rectangle<float> r) const {
 
 void PulsePanel::paint(juce::Graphics& g) {
     const float sx = float(getWidth()) / float(kLogicalW);
-    const float sy = float(getHeight()) / float(kLogicalH);
+    const float sy = float(getHeight()) / float(currentLogicalH());
     g.addTransform(juce::AffineTransform::scale(sx, sy));
 
     drawChassisAndEars(g);
@@ -1960,6 +2047,10 @@ void PulsePanel::paint(juce::Graphics& g) {
     drawTelemetryStrip(g);
     drawWheelBay(g);
     drawKeybed(g, getKeyboardRect());
+
+    if (editorExpanded_) {
+        editorDeck_.paint(g, snap_, nextelTile_, hoverEditorSlot_, dragEditorSlot_);
+    }
 }
 
 // --- Hit-Testing & Interaction ---
@@ -1991,7 +2082,83 @@ int PulsePanel::hitTestKeyboard(juce::Point<float> lp) const {
     return -1;
 }
 
+void PulsePanel::applyEditorParam(pulseparams::ParamId id, int rawVal) {
+    const auto& s = pulseparams::spec(id);
+    const int clamped = pulseparams::clampParam(s, rawVal);
+
+    // Optimistic local snapshot mirror for 0ms visual feedback during fast drags
+    if (s.cc == pulseparams::kNoCc) {
+        pulseparams::writeGlobalParam(snap_.globals, id, clamped);
+    } else {
+        snap_.ccValues[s.cc] = static_cast<uint8_t>(clamped);
+        if (!snap_.hw.romLoaded && s.ramOffset < snap_.hw.patchRam.size()) {
+            snap_.hw.patchRam[s.ramOffset] = static_cast<uint8_t>(clamped);
+        }
+    }
+
+    proc_.uiSetParam(id, clamped);
+    repaint();
+}
+
+void PulsePanel::openEditorParamMenu(int slotIdx) {
+    if (isDestroying_ || slotIdx < 0 || slotIdx >= int(editorDeck_.controlSlots().size())) return;
+    const auto& slot = editorDeck_.controlSlots()[size_t(slotIdx)];
+    const auto& s = pulseparams::spec(slot.id);
+    const int cur = snap_.getParamValue(s.id);
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader(juce::String(s.fullName)
+                          + (s.cc != pulseparams::kNoCc ? ("  (CC " + juce::String(s.cc) + ")") : "  (SysEx)"));
+
+    const int span = s.maxVal - s.minVal;
+    if (span <= 34) {
+        for (int v = s.minVal; v <= s.maxVal; ++v) {
+            menu.addItem(v - s.minVal + 1, pulseparams::formatOption(s, v), true, v == cur);
+        }
+    } else {
+        // Quick value presets for continuous knobs (skip duplicate entries when default == min/mid/max)
+        menu.addItem(1000 + s.defaultVal, "Default (" + juce::String(pulseparams::formatValue(s, s.defaultVal)) + ")", true, cur == s.defaultVal);
+        menu.addSeparator();
+        if (s.minVal != s.defaultVal) {
+            menu.addItem(1000 + s.minVal, "Minimum (" + juce::String(pulseparams::formatValue(s, s.minVal)) + ")", true, cur == s.minVal);
+        }
+        if (s.bipolar) {
+            const int mid = (s.minVal + s.maxVal + 1) / 2;
+            if (mid != s.defaultVal) {
+                menu.addItem(1000 + mid, "Center (" + juce::String(pulseparams::formatValue(s, mid)) + ")", true, cur == mid);
+            }
+        } else {
+            const int q1 = s.minVal + span / 4;
+            const int q2 = s.minVal + span / 2;
+            const int q3 = s.minVal + (span * 3) / 4;
+            if (q1 != s.defaultVal) menu.addItem(1000 + q1, "25% (" + juce::String(pulseparams::formatValue(s, q1)) + ")", true, cur == q1);
+            if (q2 != s.defaultVal) menu.addItem(1000 + q2, "50% (" + juce::String(pulseparams::formatValue(s, q2)) + ")", true, cur == q2);
+            if (q3 != s.defaultVal) menu.addItem(1000 + q3, "75% (" + juce::String(pulseparams::formatValue(s, q3)) + ")", true, cur == q3);
+        }
+        if (s.maxVal != s.defaultVal) {
+            menu.addItem(1000 + s.maxVal, "Maximum (" + juce::String(pulseparams::formatValue(s, s.maxVal)) + ")", true, cur == s.maxVal);
+        }
+    }
+
+    popupMenuOpen_ = true;
+    const auto paramId = s.id;
+    const int minV = s.minVal;
+    const bool isDiscrete = (span <= 34);
+    juce::Component::SafePointer<PulsePanel> safeThis(this);
+    auto opts = juce::PopupMenu::Options()
+                    .withTargetScreenArea(logicalToScreenRect(slot.bounds))
+                    .withDeletionCheck(*this);
+    menu.showMenuAsync(opts, [safeThis, paramId, minV, isDiscrete](int res) {
+        if (safeThis == nullptr) return;
+        safeThis->popupMenuOpen_ = false;
+        if (safeThis->isDestroying_ || res <= 0) return;
+        const int chosen = isDiscrete ? (minV + res - 1) : (res - 1000);
+        safeThis->applyEditorParam(paramId, chosen);
+    });
+}
+
 void PulsePanel::showPatchBrowserMenu() {
+    if (isDestroying_) return;
     juce::PopupMenu menu;
     juce::PopupMenu userSub, romSub1, romSub2;
     for (int i = 0; i < 40; ++i)  userSub.addItem(i + 1, proc_.getProgramName(i), true, snap_.hw.program == i);
@@ -2003,39 +2170,56 @@ void PulsePanel::showPatchBrowserMenu() {
     menu.addSeparator();
     menu.addItem(100, "Prn - Waldorf Random Patch Generator", true, snap_.hw.program == 99);
 
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
-                       [this](int res) {
-                           if (res >= 1 && res <= 100) proc_.uiSelectProgram(res - 1);
-                       });
+    popupMenuOpen_ = true;
+    juce::Component::SafePointer<PulsePanel> safeThis(this);
+    auto opts = juce::PopupMenu::Options()
+                    .withTargetScreenArea(logicalToScreenRect(getPatchBannerRect()))
+                    .withDeletionCheck(*this);
+    menu.showMenuAsync(opts, [safeThis](int res) {
+        if (safeThis == nullptr) return;
+        safeThis->popupMenuOpen_ = false;
+        if (!safeThis->isDestroying_ && res >= 1 && res <= 100) {
+            safeThis->proc_.uiSelectProgram(res - 1);
+        }
+    });
 }
 
 void PulsePanel::openRomChooser() {
+    if (isDestroying_) return;
     fileChooser_ = std::make_unique<juce::FileChooser>(
         "Select Waldorf Pulse / Pulse+ 32 KB EPROM (.bin)", juce::File(), "*.bin;*.rom");
+    juce::Component::SafePointer<PulsePanel> safeThis(this);
     fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                              [this](const juce::FileChooser& fc) {
+                              [safeThis](const juce::FileChooser& fc) {
+                                  if (safeThis == nullptr || safeThis->isDestroying_) return;
                                   const auto f = fc.getResult();
-                                  if (f.existsAsFile()) proc_.uiLoadRomFile(f);
+                                  if (f.existsAsFile()) safeThis->proc_.uiLoadRomFile(f);
                               });
 }
 
 void PulsePanel::openSysexLoadChooser() {
+    if (isDestroying_) return;
     fileChooser_ = std::make_unique<juce::FileChooser>(
         "Load Waldorf Pulse SysEx (.syx)", juce::File(), "*.syx");
+    juce::Component::SafePointer<PulsePanel> safeThis(this);
     fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                              [this](const juce::FileChooser& fc) {
+                              [safeThis](const juce::FileChooser& fc) {
+                                  if (safeThis == nullptr || safeThis->isDestroying_) return;
                                   const auto f = fc.getResult();
-                                  if (f.existsAsFile()) proc_.uiLoadSysexFile(f);
+                                  if (f.existsAsFile()) safeThis->proc_.uiLoadSysexFile(f);
                               });
 }
 
 void PulsePanel::openSysexSaveChooser() {
+    if (isDestroying_) return;
     fileChooser_ = std::make_unique<juce::FileChooser>(
         "Save Waldorf Pulse SysEx Dump (.syx)", juce::File("pulse_patch.syx"), "*.syx");
+    juce::Component::SafePointer<PulsePanel> safeThis(this);
     fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                              [this](const juce::FileChooser& fc) {
+                              [safeThis](const juce::FileChooser& fc) {
+                                  if (safeThis == nullptr || safeThis->isDestroying_) return;
                                   const auto f = fc.getResult();
-                                  if (f != juce::File()) proc_.uiSaveSysexDump(f);
+                                  if (f != juce::File()) safeThis->proc_.uiSaveSysexDump(f);
                               });
 }
 
@@ -2044,10 +2228,12 @@ void PulsePanel::mouseMove(const juce::MouseEvent& e) {
     hoverTopBtn_ = -1;
     hoverFwPill_ = -1;
     hoverPatchStep_ = -1;
+    hoverEditorToggle_ = getEditorToggleRect().contains(lp);
     hoverHwBtn_ = -1;
     hoverPot_ = -1;
     hoverMatrixRow_ = -1;
     hoverMatrixCol_ = -1;
+    hoverEditorSlot_ = editorExpanded_ ? editorDeck_.hitTestParam(lp) : -1;
     hoverDisplay_ = getDisplayWindowRect().contains(lp);
     hoverPatchBanner_ = getPatchBannerRect().contains(lp);
 
@@ -2073,16 +2259,62 @@ void PulsePanel::mouseExit(const juce::MouseEvent&) {
     hoverTopBtn_ = -1;
     hoverFwPill_ = -1;
     hoverPatchStep_ = -1;
+    hoverEditorToggle_ = false;
     hoverHwBtn_ = -1;
     hoverPot_ = -1;
     hoverMatrixRow_ = -1;
     hoverMatrixCol_ = -1;
+    hoverEditorSlot_ = -1;
     hoverDisplay_ = false;
     hoverPatchBanner_ = false;
 }
 
 void PulsePanel::mouseDown(const juce::MouseEvent& e) {
+    releaseActiveMouseInteractions();
     const auto lp = toLogical(e.position);
+
+    if (getEditorToggleRect().contains(lp)) {
+        const bool next = !editorExpanded_;
+        setEditorExpanded(next);
+        if (onEditorExpandedChanged) onEditorExpandedChanged(next);
+        return;
+    }
+
+    // Additive Full Parameter Editor Deck interaction
+    if (editorExpanded_ && lp.y >= PulseEditorDeck::kDeckTopY) {
+        const int slotIdx = editorDeck_.hitTestParam(lp);
+        if (slotIdx < 0) return;
+
+        const auto& slot = editorDeck_.controlSlots()[size_t(slotIdx)];
+        const auto& s = pulseparams::spec(slot.id);
+
+        if (e.mods.isPopupMenu()) {
+            openEditorParamMenu(slotIdx);
+            return;
+        }
+        if (s.kind == pulseparams::ControlKind::Toggle) {
+            const int cur = snap_.getParamValue(s.id);
+            applyEditorParam(s.id, cur == 0 ? 1 : 0);
+            return;
+        }
+        if (s.kind == pulseparams::ControlKind::Segmented) {
+            const int cur = snap_.getParamValue(s.id);
+            const int count = std::max(1, s.maxVal - s.minVal + 1);
+            const int next = s.minVal + ((cur - s.minVal + 1) % count);
+            applyEditorParam(s.id, next);
+            return;
+        }
+        if (s.kind == pulseparams::ControlKind::Menu) {
+            openEditorParamMenu(slotIdx);
+            return;
+        }
+
+        dragEditorSlot_ = slotIdx;
+        dragStartY_ = lp.y;
+        dragStartVal_ = float(snap_.getParamValue(s.id));
+        repaint();
+        return;
+    }
 
     if (getFwPillRect(false).contains(lp) && snap_.hasPulseRom && snap_.usingPulsePlus) {
         proc_.uiSwitchFirmware(false);
@@ -2188,6 +2420,19 @@ void PulsePanel::mouseDown(const juce::MouseEvent& e) {
 
 void PulsePanel::mouseDoubleClick(const juce::MouseEvent& e) {
     const auto lp = toLogical(e.position);
+
+    if (editorExpanded_ && lp.y >= PulseEditorDeck::kDeckTopY) {
+        const int slotIdx = editorDeck_.hitTestParam(lp);
+        if (slotIdx >= 0) {
+            const auto& slot = editorDeck_.controlSlots()[size_t(slotIdx)];
+            const auto& s = pulseparams::spec(slot.id);
+            if (s.kind == pulseparams::ControlKind::Knob || s.kind == pulseparams::ControlKind::RedKnob) {
+                applyEditorParam(s.id, s.defaultVal);
+            }
+        }
+        return;
+    }
+
     if (getMasterKnobRect().expanded(5.0f).contains(lp)) {
         proc_.uiSetMasterGain(0.90f);
         return;
@@ -2203,6 +2448,19 @@ void PulsePanel::mouseDoubleClick(const juce::MouseEvent& e) {
 void PulsePanel::mouseDrag(const juce::MouseEvent& e) {
     const auto lp = toLogical(e.position);
     const float dy = dragStartY_ - lp.y;
+
+    if (dragEditorSlot_ >= 0 && dragEditorSlot_ < int(editorDeck_.controlSlots().size())) {
+        const auto& slot = editorDeck_.controlSlots()[size_t(dragEditorSlot_)];
+        const auto& s = pulseparams::spec(slot.id);
+        const int span = std::max(1, s.maxVal - s.minVal);
+        const float baseSens = (span <= 24) ? 0.14f : (float(span) / 160.0f);
+        const float sens = e.mods.isShiftDown() ? (baseSens * 0.25f) : baseSens;
+        const int next = pulseparams::clampParam(s, int(std::lround(dragStartVal_ + dy * sens)));
+        if (next != snap_.getParamValue(s.id)) {
+            applyEditorParam(s.id, next);
+        }
+        return;
+    }
 
     if (dragPotIdx_ >= 0) {
         const float sens = e.mods.isShiftDown() ? 0.5f : 1.55f;
@@ -2233,25 +2491,25 @@ void PulsePanel::mouseDrag(const juce::MouseEvent& e) {
 }
 
 void PulsePanel::mouseUp(const juce::MouseEvent&) {
-    if (heldHwBtn_ >= 0) {
-        proc_.uiSetButton(static_cast<pulse::PulseBoard::Button>(heldHwBtn_), false);
-        heldHwBtn_ = -1;
-    }
-    if (dragPitch_) {
-        dragPitch_ = false;
-        proc_.uiSetPitchBend(0.0f);
-    }
-    dragPotIdx_ = -1;
-    dragMaster_ = false;
-    dragMod_ = false;
-    if (mouseMidiNote_ >= 0) {
-        proc_.uiNoteOff(mouseMidiNote_);
-        mouseMidiNote_ = -1;
-    }
+    releaseActiveMouseInteractions();
+    repaint();
 }
 
 void PulsePanel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
     const auto lp = toLogical(e.position);
+
+    if (editorExpanded_ && lp.y >= PulseEditorDeck::kDeckTopY) {
+        const int slotIdx = editorDeck_.hitTestParam(lp);
+        if (slotIdx < 0 || wheel.deltaY == 0.0f) return;
+        const auto& slot = editorDeck_.controlSlots()[size_t(slotIdx)];
+        const auto& s = pulseparams::spec(slot.id);
+        const int span = s.maxVal - s.minVal;
+        const int step = (span <= 34 || e.mods.isShiftDown()) ? 1 : 4;
+        const int dir = (wheel.deltaY > 0.0f) ? 1 : -1;
+        applyEditorParam(s.id, snap_.getParamValue(s.id) + dir * step);
+        return;
+    }
+
     for (int col = 0; col < 6; ++col) {
         if (getPotRect(col).contains(lp)) {
             const int cur = int(snap_.pots[size_t(col)]);
