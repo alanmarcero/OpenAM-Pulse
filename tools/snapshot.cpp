@@ -244,28 +244,32 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         const auto& slot = slots[i];
         const auto& s = pulseparams::spec(slot.id);
         float maxAvailW = slot.bounds.getWidth() - 4.0f;
-        juce::Font f(juce::FontOptions(8.9f, juce::Font::bold));
-        if (s.kind == pulseparams::ControlKind::Menu) {
-            const float pillW = slot.compactRow4 ? (slot.bounds.getWidth() - 4.0f) : (slot.bounds.getWidth() - 6.0f);
-            maxAvailW = pillW - 18.0f; // 5px left + 13px right chevron clearance
-            f = juce::Font(juce::FontOptions(slot.compactRow4 ? 9.3f : 9.0f, juce::Font::bold));
-        } else if (s.kind == pulseparams::ControlKind::Toggle) {
-            maxAvailW = std::min(44.0f, slot.bounds.getWidth() - 10.0f) - 2.0f;
-            f = juce::Font(juce::FontOptions(8.6f, juce::Font::bold));
-        } else if (s.kind == pulseparams::ControlKind::Segmented) {
-            maxAvailW = slot.bounds.getWidth() - 6.0f;
-            f = juce::Font(juce::FontOptions(9.2f, juce::Font::bold));
-        } else if (slot.compactRow4) {
-            maxAvailW = slot.bounds.getWidth() - 4.0f;
-            f = juce::Font(juce::FontOptions(8.5f, juce::Font::bold));
+        juce::Font f(juce::FontOptions(slot.compactRow4 ? 8.5f : 8.9f, juce::Font::bold));
+        switch (s.kind) {
+            case pulseparams::ControlKind::Menu: {
+                const float pillW = slot.compactRow4 ? (slot.bounds.getWidth() - 4.0f) : (slot.bounds.getWidth() - 6.0f);
+                maxAvailW = pillW - 18.0f; // 5px left + 13px right chevron clearance
+                f = juce::Font(juce::FontOptions(slot.compactRow4 ? 9.3f : 9.0f, juce::Font::bold));
+                break;
+            }
+            case pulseparams::ControlKind::Toggle:
+                maxAvailW = std::min(44.0f, slot.bounds.getWidth() - 10.0f) - 2.0f;
+                f = juce::Font(juce::FontOptions(8.6f, juce::Font::bold));
+                break;
+            case pulseparams::ControlKind::Segmented:
+                maxAvailW = slot.bounds.getWidth() - 6.0f;
+                f = juce::Font(juce::FontOptions(9.2f, juce::Font::bold));
+                break;
+            case pulseparams::ControlKind::Knob:
+            case pulseparams::ControlKind::RedKnob:
+                break;
         }
 
         const int span = s.maxVal - s.minVal;
-        std::vector<int> testVals;
+        std::vector<int> testVals = { s.minVal, s.defaultVal, s.maxVal, (s.minVal + s.maxVal) / 2, 0, 1, 64, 127 };
         if (span <= 34) {
+            testVals.clear();
             for (int v = s.minVal; v <= s.maxVal; ++v) testVals.push_back(v);
-        } else {
-            testVals = { s.minVal, s.defaultVal, s.maxVal, (s.minVal + s.maxVal) / 2, 0, 1, 64, 127 };
         }
         for (int v : testVals) {
             const juce::String txt = pulseparams::formatValue(s, v);
@@ -329,7 +333,70 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
     const double expRatio = double(ed->getWidth()) / double(std::max(1, ed->getHeight()));
     check(std::fabs(expRatio - (1440.0 / 1260.0)) < 0.02, "Expanded window aspect ratio matches 1440:1260");
 
-    // 3b. Real synthesized MouseEvent tests on PulsePanel (1:1 logical size)
+    // 3b. Real synthesized MouseEvent + JUCE host automation gesture pairing tests
+    struct GestureRecorder : public juce::AudioProcessorParameter::Listener {
+        explicit GestureRecorder(juce::AudioProcessor& p) : proc_(p) {
+            const auto& params = proc_.getParameters();
+            const size_t n = size_t(params.size());
+            depth.assign(n, 0);
+            begins.assign(n, 0);
+            ends.assign(n, 0);
+            changes.assign(n, 0);
+            for (auto* param : params) {
+                param->addListener(this);
+            }
+        }
+        ~GestureRecorder() override {
+            for (auto* param : proc_.getParameters()) {
+                param->removeListener(this);
+            }
+        }
+        void parameterValueChanged(int idx, float) override {
+            if (idx < 0 || size_t(idx) >= depth.size()) return;
+            ++changes[size_t(idx)];
+            if (depth[size_t(idx)] != 1) ++valueOutsideGesture;
+        }
+        void parameterGestureChanged(int idx, bool starting) override {
+            if (idx < 0 || size_t(idx) >= depth.size()) return;
+            if (starting) {
+                ++begins[size_t(idx)];
+                ++depth[size_t(idx)];
+                if (depth[size_t(idx)] > 1) ++nestedBegins;
+                return;
+            }
+            ++ends[size_t(idx)];
+            --depth[size_t(idx)];
+            if (depth[size_t(idx)] < 0) ++unmatchedEnds;
+        }
+        void resetCounts() {
+            std::fill(begins.begin(), begins.end(), 0);
+            std::fill(ends.begin(), ends.end(), 0);
+            std::fill(changes.begin(), changes.end(), 0);
+            nestedBegins = 0;
+            unmatchedEnds = 0;
+            valueOutsideGesture = 0;
+        }
+        bool allClosed() const {
+            for (int d : depth) {
+                if (d != 0) return false;
+            }
+            return true;
+        }
+        juce::AudioProcessor& proc_;
+        std::vector<int> depth;
+        std::vector<int> begins;
+        std::vector<int> ends;
+        std::vector<int> changes;
+        int nestedBegins = 0;
+        int unmatchedEnds = 0;
+        int valueOutsideGesture = 0;
+    };
+
+    auto paramIndexOf = [&](const char* apvtsId) -> size_t {
+        auto* p = proc.apvts().getParameter(apvtsId);
+        return (p != nullptr && p->getParameterIndex() >= 0) ? size_t(p->getParameterIndex()) : 0;
+    };
+
     ed->setSize(pulseui::PulsePanel::kLogicalW, pulseui::PulsePanel::kExpandedH);
     ed->resized();
     auto makeMouse = [&](juce::Point<float> pos, juce::ModifierKeys mods,
@@ -351,7 +418,7 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
     ed->setSize(pulseui::PulsePanel::kLogicalW, pulseui::PulsePanel::kExpandedH);
     ed->resized();
 
-    // Drag Cutoff knob up, verify value rises, then double-click + post-double-click jitter stays at default
+    // Drag Cutoff knob up, verify value rises and host automation gesture is strictly balanced
     juce::AudioBuffer<float> buf(2, 256);
     juce::MidiBuffer midi;
     auto pumpOne = [&]() {
@@ -360,43 +427,178 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         proc.processBlock(buf, midi);
         ed->panel().refreshSnapshot();
     };
-    const auto cutPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Cutoff).getCentre();
-    ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt));
-    ed->panel().mouseDrag(makeMouse(cutPt.translated(0.0f, -40.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
-    ed->panel().mouseUp(makeMouse(cutPt.translated(0.0f, -40.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
-    pumpOne();
-    const int cutAfterDrag = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff);
-    check(cutAfterDrag > 96, "Mouse drag up raises Cutoff above default 96");
-    check(ed->panel().getUpperKnobInfo(5, 0, false).rawVal == cutAfterDrag,
-          "Upper faceplate Cutoff knob stays 100% synced with Full Editor after refreshSnapshot");
 
-    // Double-click Cutoff + 4px jitter before mouseUp must stay at default (96), NOT snap back!
-    ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt, 2));
-    ed->panel().mouseDoubleClick(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt, 2));
-    ed->panel().mouseDrag(makeMouse(cutPt.translated(0.0f, -4.0f), juce::ModifierKeys::leftButtonModifier, cutPt, 2));
-    ed->panel().mouseUp(makeMouse(cutPt.translated(0.0f, -4.0f), juce::ModifierKeys::leftButtonModifier, cutPt, 2));
-    pumpOne();
-    check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 96,
-          "Double-click Cutoff + jitter stays at default 96 (no snap-back)");
+    {
+        GestureRecorder gestures(proc);
+        const size_t cutIdx = paramIndexOf("cutoff");
+        const size_t syncIdx = paramIndexOf("osc2_sync");
+        const size_t shapeIdx = paramIndexOf("osc1_shape");
+        const size_t resIdx = paramIndexOf("resonance");
+        const size_t modSrcIdx = paramIndexOf("vcf_mod_src");
+        const size_t masterIdx = paramIndexOf("master_gain");
 
-    // Toggle (Osc2Sync) click toggles 0 -> 1, and double-click must NOT reset toggle to default
-    const auto syncPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Osc2Sync).getCentre();
-    ed->panel().mouseDown(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt));
-    ed->panel().mouseDoubleClick(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt, 2));
-    ed->panel().mouseUp(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt));
-    pumpOne();
-    check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Osc2Sync) == 1,
-          "Toggle Osc2Sync flips ON and double-click does not reset it");
+        const auto cutPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Cutoff).getCentre();
+        ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt));
+        check(gestures.depth[cutIdx] == 1 && gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 0,
+              "Knob mouseDown opens exactly one automation gesture");
+        ed->panel().mouseDrag(makeMouse(cutPt.translated(0.0f, -20.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+        ed->panel().mouseDrag(makeMouse(cutPt.translated(0.0f, -40.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+        check(gestures.depth[cutIdx] == 1 && gestures.begins[cutIdx] == 1 && gestures.changes[cutIdx] >= 1,
+              "Knob multi-drag keeps single gesture open across value notifications");
+        ed->panel().mouseUp(makeMouse(cutPt.translated(0.0f, -40.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+        pumpOne();
+        const int cutAfterDrag = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff);
+        check(cutAfterDrag > 96, "Mouse drag up raises Cutoff above default 96");
+        check(gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 1
+              && gestures.nestedBegins == 0 && gestures.unmatchedEnds == 0
+              && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+              "Knob drag gesture cleanly opens and closes 1:1 with zero out-of-gesture writes");
+        check(ed->panel().getUpperKnobInfo(5, 0, false).rawVal == cutAfterDrag,
+              "Upper faceplate Cutoff knob stays 100% synced with Full Editor after refreshSnapshot");
 
-    // Scroll wheel on Resonance steps cleanly
-    const auto resPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Resonance).getCentre();
-    const int resBefore = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Resonance);
-    juce::MouseWheelDetails wheel{};
-    wheel.deltaY = 1.0f;
-    ed->panel().mouseWheelMove(makeMouse(resPt, juce::ModifierKeys(), resPt), wheel);
-    pumpOne();
-    check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Resonance) == resBefore + 4,
-          "Scroll wheel steps Resonance by +4");
+        // Double-click Cutoff + 4px jitter before mouseUp must stay at default (96) with balanced gesture
+        gestures.resetCounts();
+        ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt, 2));
+        ed->panel().mouseDoubleClick(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt, 2));
+        ed->panel().mouseDrag(makeMouse(cutPt.translated(0.0f, -4.0f), juce::ModifierKeys::leftButtonModifier, cutPt, 2));
+        ed->panel().mouseUp(makeMouse(cutPt.translated(0.0f, -4.0f), juce::ModifierKeys::leftButtonModifier, cutPt, 2));
+        pumpOne();
+        check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 96,
+              "Double-click Cutoff + jitter stays at default 96 (no snap-back)");
+        check(gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 1 && gestures.changes[cutIdx] == 1
+              && gestures.nestedBegins == 0 && gestures.unmatchedEnds == 0
+              && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+              "Double-click reset after mouseDown pairs 1:1 without double-begin or leaked end");
+
+        // Synthetic double-click reset WITHOUT prior mouseDown also pairs 1:1
+        ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt));
+        ed->panel().mouseDrag(makeMouse(cutPt.translated(0.0f, -35.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+        ed->panel().mouseUp(makeMouse(cutPt.translated(0.0f, -35.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+        pumpOne();
+        gestures.resetCounts();
+        ed->panel().mouseDoubleClick(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt, 2));
+        pumpOne();
+        check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 96,
+              "Standalone double-click resets Cutoff to default 96");
+        check(gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 1 && gestures.changes[cutIdx] == 1
+              && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+              "Standalone double-click wraps reset in balanced automation gesture");
+
+        // Toggle (Osc2Sync) click flips 0 -> 1 inside balanced gesture, double-click does not reset it
+        gestures.resetCounts();
+        const auto syncPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Osc2Sync).getCentre();
+        ed->panel().mouseDown(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt));
+        ed->panel().mouseDoubleClick(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt, 2));
+        ed->panel().mouseUp(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt));
+        pumpOne();
+        check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Osc2Sync) == 1,
+              "Toggle Osc2Sync flips ON and double-click does not reset it");
+        check(gestures.begins[syncIdx] == 1 && gestures.ends[syncIdx] == 1 && gestures.changes[syncIdx] == 1
+              && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+              "Toggle click wraps flip in balanced automation gesture");
+
+        // Segmented selector (Osc1Shape) click cycles option inside balanced gesture
+        gestures.resetCounts();
+        const auto shapePt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Osc1Shape).getCentre();
+        const int shapeBefore = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Osc1Shape);
+        ed->panel().mouseDown(makeMouse(shapePt, juce::ModifierKeys::leftButtonModifier, shapePt));
+        ed->panel().mouseUp(makeMouse(shapePt, juce::ModifierKeys::leftButtonModifier, shapePt));
+        pumpOne();
+        check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Osc1Shape) == ((shapeBefore + 1) % 3),
+              "Segmented Osc1Shape cycles to next waveform");
+        check(gestures.begins[shapeIdx] == 1 && gestures.ends[shapeIdx] == 1 && gestures.changes[shapeIdx] == 1
+              && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+              "Segmented selector click wraps step in balanced automation gesture");
+
+        // Menu control (VcfModSrc): cancel emits zero gestures; choosing an option wraps change 1:1
+        gestures.resetCounts();
+        const auto modSrcPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::VcfModSrc).getCentre();
+        ed->panel().mouseDown(makeMouse(modSrcPt, juce::ModifierKeys::leftButtonModifier, modSrcPt));
+        juce::PopupMenu::dismissAllActiveMenus();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+        check(gestures.begins[modSrcIdx] == 0 && gestures.ends[modSrcIdx] == 0 && gestures.allClosed(),
+              "Cancelled menu emits zero automation gestures");
+
+        ed->panel().mouseDown(makeMouse(modSrcPt, juce::ModifierKeys::leftButtonModifier, modSrcPt));
+        if (auto* modalMenu = juce::Component::getCurrentlyModalComponent()) {
+            // Section header is skipped automatically; first down selects item 0 (Off), second down selects item 1 (LFO 1)
+            modalMenu->keyPressed(juce::KeyPress(juce::KeyPress::downKey));
+            modalMenu->keyPressed(juce::KeyPress(juce::KeyPress::downKey));
+            modalMenu->keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+        }
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+        pumpOne();
+        check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::VcfModSrc) == 1,
+              "PopupMenu selection updates VcfModSrc to LFO 1");
+        check(gestures.begins[modSrcIdx] == 1 && gestures.ends[modSrcIdx] == 1 && gestures.changes[modSrcIdx] == 1
+              && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+              "PopupMenu item selection wraps update in balanced automation gesture");
+
+        // Scroll wheel on Resonance steps cleanly inside balanced gesture, and no-ops at boundary
+        gestures.resetCounts();
+        const auto resPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Resonance).getCentre();
+        const int resBefore = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Resonance);
+        juce::MouseWheelDetails wheel{};
+        wheel.deltaY = 1.0f;
+        ed->panel().mouseWheelMove(makeMouse(resPt, juce::ModifierKeys(), resPt), wheel);
+        pumpOne();
+        check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Resonance) == resBefore + 4,
+              "Scroll wheel steps Resonance by +4");
+        check(gestures.begins[resIdx] == 1 && gestures.ends[resIdx] == 1 && gestures.changes[resIdx] == 1
+              && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+              "Scroll wheel step wraps change in balanced automation gesture");
+        proc.uiSetParam(pulseparams::ParamId::Resonance, 127);
+        pumpOne();
+        gestures.resetCounts();
+        ed->panel().mouseWheelMove(makeMouse(resPt, juce::ModifierKeys(), resPt), wheel);
+        pumpOne();
+        check(gestures.begins[resIdx] == 0 && gestures.ends[resIdx] == 0 && gestures.allClosed(),
+              "Scroll wheel at max boundary emits zero redundant gestures");
+
+        // Mid-drag collapse via setEditorExpanded(false) must close active knob gesture cleanly
+        gestures.resetCounts();
+        ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt));
+        check(gestures.depth[cutIdx] == 1, "Mid-drag collapse test starts with open gesture");
+        ed->setEditorExpanded(false);
+        check(gestures.depth[cutIdx] == 0 && gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 1
+              && gestures.allClosed(),
+              "Collapsing editor mid-drag closes active gesture without leak");
+        ed->setEditorExpanded(true);
+        ed->setSize(pulseui::PulsePanel::kLogicalW, pulseui::PulsePanel::kExpandedH);
+        ed->resized();
+
+        // Master output knob drag & double-click reset pair gestures cleanly
+        gestures.resetCounts();
+        const auto masterPt = ed->panel().getMasterKnobRect().getCentre();
+        ed->panel().mouseDown(makeMouse(masterPt, juce::ModifierKeys::leftButtonModifier, masterPt));
+        ed->panel().mouseDrag(makeMouse(masterPt.translated(0.0f, 30.0f), juce::ModifierKeys::leftButtonModifier, masterPt));
+        ed->panel().mouseUp(makeMouse(masterPt.translated(0.0f, 30.0f), juce::ModifierKeys::leftButtonModifier, masterPt));
+        pumpOne();
+        check(gestures.begins[masterIdx] == 1 && gestures.ends[masterIdx] == 1 && gestures.changes[masterIdx] >= 1
+              && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+              "Master knob drag pairs automation gesture 1:1");
+        gestures.resetCounts();
+        ed->panel().mouseDown(makeMouse(masterPt, juce::ModifierKeys::leftButtonModifier, masterPt, 2));
+        ed->panel().mouseDoubleClick(makeMouse(masterPt, juce::ModifierKeys::leftButtonModifier, masterPt, 2));
+        ed->panel().mouseUp(makeMouse(masterPt, juce::ModifierKeys::leftButtonModifier, masterPt, 2));
+        pumpOne();
+        check(gestures.begins[masterIdx] == 1 && gestures.ends[masterIdx] == 1 && gestures.changes[masterIdx] == 1
+              && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+              "Master knob double-click reset pairs automation gesture 1:1");
+
+        // Upper faceplate knob drag in no-ROM mode also pairs gestures cleanly
+        if (!proc.getUiSnapshot().hw.romLoaded) {
+            gestures.resetCounts();
+            const auto pot0Pt = ed->panel().getPotRect(0).getCentre();
+            ed->panel().mouseDown(makeMouse(pot0Pt, juce::ModifierKeys::leftButtonModifier, pot0Pt));
+            ed->panel().mouseDrag(makeMouse(pot0Pt.translated(0.0f, -24.0f), juce::ModifierKeys::leftButtonModifier, pot0Pt));
+            ed->panel().mouseUp(makeMouse(pot0Pt.translated(0.0f, -24.0f), juce::ModifierKeys::leftButtonModifier, pot0Pt));
+            pumpOne();
+            check(gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 1 && gestures.changes[cutIdx] >= 1
+                  && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
+                  "Upper faceplate knob drag in no-ROM mode pairs automation gesture 1:1");
+        }
+    }
 
     // 4. Round-trip EVERY SINGLE ONE of the 72 parameters through uiSetParam + processBlock + snapshot + APVTS
     for (size_t i = 0; i < pulseparams::kParamCount; ++i) {
@@ -471,12 +673,26 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         check(procLegacy.isEditorExpanded(), "Legacy state defaults editorExpanded to true");
     }
 
-    // 6. Teardown safety while async PopupMenu is open (no orphan MenuWindow)
-    ed->setSize(pulseui::PulsePanel::kLogicalW, pulseui::PulsePanel::kExpandedH);
-    ed->panel().showPatchBrowserMenu();
-    ed.reset();
-    juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
-    check(!juce::PopupMenu::dismissAllActiveMenus(), "Editor teardown dismisses open PopupMenu cleanly");
+    // 6. Teardown safety while dragging a knob AND while async PopupMenu is open (no leaked gesture or orphan MenuWindow)
+    {
+        GestureRecorder destroyGestures(proc);
+        const size_t cutIdx = paramIndexOf("cutoff");
+        ed->setEditorExpanded(true);
+        ed->setSize(pulseui::PulsePanel::kLogicalW, pulseui::PulsePanel::kExpandedH);
+        ed->resized();
+        const auto cutPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Cutoff).getCentre();
+        ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt));
+        ed->panel().mouseDrag(makeMouse(cutPt.translated(0.0f, -20.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+        check(destroyGestures.depth[cutIdx] == 1, "Mid-drag destruction starts with open gesture");
+        ed->panel().showPatchBrowserMenu();
+        ed.reset();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
+        check(destroyGestures.depth[cutIdx] == 0 && destroyGestures.begins[cutIdx] == 1
+              && destroyGestures.ends[cutIdx] == 1 && destroyGestures.unmatchedEnds == 0
+              && destroyGestures.nestedBegins == 0 && destroyGestures.allClosed(),
+              "Panel destruction mid-drag closes active automation gesture 1:1");
+        check(!juce::PopupMenu::dismissAllActiveMenus(), "Editor teardown dismisses open PopupMenu cleanly");
+    }
 
     std::printf("UI Invariants summary: %s (%d failures)\n", fails == 0 ? "ALL PASSED" : "FAILED", fails);
     return fails;
@@ -492,9 +708,9 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--test-ui") == 0) {
             testUiOnly = true;
-        } else {
-            outPath = juce::String(argv[i]);
+            continue;
         }
+        outPath = juce::String(argv[i]);
     }
 
     OpenAmPulseProcessor proc;
