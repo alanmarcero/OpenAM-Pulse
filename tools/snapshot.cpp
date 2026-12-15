@@ -239,6 +239,82 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         }
     }
 
+    // 2b. Verify worst-case formatted value strings fit inside every single control pill / menu box
+    for (size_t i = 0; i < slots.size(); ++i) {
+        const auto& slot = slots[i];
+        const auto& s = pulseparams::spec(slot.id);
+        float maxAvailW = slot.bounds.getWidth() - 4.0f;
+        juce::Font f(juce::FontOptions(8.9f, juce::Font::bold));
+        if (s.kind == pulseparams::ControlKind::Menu) {
+            const float pillW = slot.compactRow4 ? (slot.bounds.getWidth() - 4.0f) : (slot.bounds.getWidth() - 6.0f);
+            maxAvailW = pillW - 18.0f; // 5px left + 13px right chevron clearance
+            f = juce::Font(juce::FontOptions(slot.compactRow4 ? 9.3f : 9.0f, juce::Font::bold));
+        } else if (s.kind == pulseparams::ControlKind::Toggle) {
+            maxAvailW = std::min(44.0f, slot.bounds.getWidth() - 10.0f) - 2.0f;
+            f = juce::Font(juce::FontOptions(8.6f, juce::Font::bold));
+        } else if (s.kind == pulseparams::ControlKind::Segmented) {
+            maxAvailW = slot.bounds.getWidth() - 6.0f;
+            f = juce::Font(juce::FontOptions(9.2f, juce::Font::bold));
+        } else if (slot.compactRow4) {
+            maxAvailW = slot.bounds.getWidth() - 4.0f;
+            f = juce::Font(juce::FontOptions(8.5f, juce::Font::bold));
+        }
+
+        const int span = s.maxVal - s.minVal;
+        std::vector<int> testVals;
+        if (span <= 34) {
+            for (int v = s.minVal; v <= s.maxVal; ++v) testVals.push_back(v);
+        } else {
+            testVals = { s.minVal, s.defaultVal, s.maxVal, (s.minVal + s.maxVal) / 2, 0, 1, 64, 127 };
+        }
+        for (int v : testVals) {
+            const juce::String txt = pulseparams::formatValue(s, v);
+            float w = juce::GlyphArrangement::getStringWidth(f, txt);
+            if (slot.compactRow4 && (s.kind == pulseparams::ControlKind::Knob || s.kind == pulseparams::ControlKind::RedKnob)) {
+                const juce::Font fTag(juce::FontOptions(7.6f, juce::Font::bold));
+                w += juce::GlyphArrangement::getStringWidth(fTag, "AMT ");
+            }
+            if (w > maxAvailW) {
+                std::printf("UI TEXT OVERFLOW: %s val='%s' width=%.1f > avail=%.1f\n",
+                            s.apvtsId, txt.toRawUTF8(), w, maxAvailW);
+                ++fails;
+            }
+        }
+    }
+
+    // 2c. Verify upper 6 hardware knobs never overflow their 111px readout cell across all 6 rows x 2 pages
+    {
+        const juce::Font fLbl(juce::FontOptions(9.5f, juce::Font::bold));
+        const juce::Font fVal(juce::FontOptions(10.0f, juce::Font::bold));
+        const float availUpperW = ed->panel().getPotRect(0).getWidth() - 4.0f;
+        OpenAmPulseProcessor::UiSnapshot worstSnap = makePreviewSnapshot(true);
+        // Set longest formatted extremes on discrete/range params
+        worstSnap.ccValues[103] = 9;   // 10 OCT
+        worstSnap.ccValues[104] = 15;  // 1/32t
+        worstSnap.ccValues[106] = 6;   // A.ALT
+        worstSnap.ccValues[63]  = 24;  // 24 ST
+        worstSnap.ccValues[10]  = 0;   // L64
+        worstSnap.ccValues[54]  = 2;   // L1*MW
+        worstSnap.ccValues[108] = 2;   // L1*MW
+        worstSnap.ccValues[110] = 9;   // NOISE
+        ed->panel().setSnapshotOverride(worstSnap);
+        for (int row = 0; row < 6; ++row) {
+            for (int p2 = 0; p2 < 2; ++p2) {
+                for (int col = 0; col < 6; ++col) {
+                    const auto info = ed->panel().getUpperKnobInfo(row, col, p2 != 0);
+                    const float totalW = juce::GlyphArrangement::getStringWidth(fLbl, juce::String(info.label) + " ")
+                                       + juce::GlyphArrangement::getStringWidth(fVal, info.valueStr);
+                    if (totalW > availUpperW) {
+                        std::printf("UPPER KNOB OVERFLOW: row=%d p2=%d col=%d '%s %s' width=%.1f > avail=%.1f\n",
+                                    row, p2, col, info.label, info.valueStr.toRawUTF8(), totalW, availUpperW);
+                        ++fails;
+                    }
+                }
+            }
+        }
+        ed->panel().refreshSnapshot();
+    }
+
     // 3. Toggle collapse -> compact (1440 x 810) and back -> expanded (1440 x 1260)
     ed->setEditorExpanded(false);
     check(!ed->panel().isEditorExpanded(), "Collapse toggles editorExpanded false");
@@ -253,17 +329,82 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
     const double expRatio = double(ed->getWidth()) / double(std::max(1, ed->getHeight()));
     check(std::fabs(expRatio - (1440.0 / 1260.0)) < 0.02, "Expanded window aspect ratio matches 1440:1260");
 
-    // 4. Round-trip EVERY SINGLE ONE of the 72 parameters through uiSetParam + processBlock + snapshot + APVTS
+    // 3b. Real synthesized MouseEvent tests on PulsePanel (1:1 logical size)
+    ed->setSize(pulseui::PulsePanel::kLogicalW, pulseui::PulsePanel::kExpandedH);
+    ed->resized();
+    auto makeMouse = [&](juce::Point<float> pos, juce::ModifierKeys mods,
+                         juce::Point<float> downPos, int clicks = 1) {
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),
+                                pos, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                &ed->panel(), &ed->panel(), now, downPos, now, clicks, false);
+    };
+
+    // Right-click on EDITOR toggle must NOT collapse; left-click MUST collapse and re-expand
+    const auto togPt = ed->panel().getEditorToggleRect().getCentre();
+    ed->panel().mouseDown(makeMouse(togPt, juce::ModifierKeys::rightButtonModifier, togPt));
+    check(ed->panel().isEditorExpanded(), "Right-click on EDITOR toggle does not collapse");
+    ed->panel().mouseDown(makeMouse(togPt, juce::ModifierKeys::leftButtonModifier, togPt));
+    check(!ed->panel().isEditorExpanded(), "Left-click on EDITOR toggle collapses panel");
+    ed->panel().mouseDown(makeMouse(togPt, juce::ModifierKeys::leftButtonModifier, togPt));
+    check(ed->panel().isEditorExpanded(), "Second left-click on EDITOR toggle re-expands panel");
+    ed->setSize(pulseui::PulsePanel::kLogicalW, pulseui::PulsePanel::kExpandedH);
+    ed->resized();
+
+    // Drag Cutoff knob up, verify value rises, then double-click + post-double-click jitter stays at default
     juce::AudioBuffer<float> buf(2, 256);
     juce::MidiBuffer midi;
+    auto pumpOne = [&]() {
+        buf.clear();
+        midi.clear();
+        proc.processBlock(buf, midi);
+        ed->panel().refreshSnapshot();
+    };
+    const auto cutPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Cutoff).getCentre();
+    ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt));
+    ed->panel().mouseDrag(makeMouse(cutPt.translated(0.0f, -40.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+    ed->panel().mouseUp(makeMouse(cutPt.translated(0.0f, -40.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
+    pumpOne();
+    const int cutAfterDrag = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff);
+    check(cutAfterDrag > 96, "Mouse drag up raises Cutoff above default 96");
+    check(ed->panel().getUpperKnobInfo(5, 0, false).rawVal == cutAfterDrag,
+          "Upper faceplate Cutoff knob stays 100% synced with Full Editor after refreshSnapshot");
+
+    // Double-click Cutoff + 4px jitter before mouseUp must stay at default (96), NOT snap back!
+    ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt, 2));
+    ed->panel().mouseDoubleClick(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt, 2));
+    ed->panel().mouseDrag(makeMouse(cutPt.translated(0.0f, -4.0f), juce::ModifierKeys::leftButtonModifier, cutPt, 2));
+    ed->panel().mouseUp(makeMouse(cutPt.translated(0.0f, -4.0f), juce::ModifierKeys::leftButtonModifier, cutPt, 2));
+    pumpOne();
+    check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 96,
+          "Double-click Cutoff + jitter stays at default 96 (no snap-back)");
+
+    // Toggle (Osc2Sync) click toggles 0 -> 1, and double-click must NOT reset toggle to default
+    const auto syncPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Osc2Sync).getCentre();
+    ed->panel().mouseDown(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt));
+    ed->panel().mouseDoubleClick(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt, 2));
+    ed->panel().mouseUp(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt));
+    pumpOne();
+    check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Osc2Sync) == 1,
+          "Toggle Osc2Sync flips ON and double-click does not reset it");
+
+    // Scroll wheel on Resonance steps cleanly
+    const auto resPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Resonance).getCentre();
+    const int resBefore = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Resonance);
+    juce::MouseWheelDetails wheel{};
+    wheel.deltaY = 1.0f;
+    ed->panel().mouseWheelMove(makeMouse(resPt, juce::ModifierKeys(), resPt), wheel);
+    pumpOne();
+    check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Resonance) == resBefore + 4,
+          "Scroll wheel steps Resonance by +4");
+
+    // 4. Round-trip EVERY SINGLE ONE of the 72 parameters through uiSetParam + processBlock + snapshot + APVTS
     for (size_t i = 0; i < pulseparams::kParamCount; ++i) {
         const auto& s = pulseparams::allParams()[i];
         const int target = (s.defaultVal < s.maxVal) ? s.maxVal : s.minVal;
         proc.uiSetParam(s.id, target + 99); // Deliberately out-of-range to test clamping too
     }
-    buf.clear();
-    midi.clear();
-    proc.processBlock(buf, midi);
+    pumpOne();
     const auto snapAfter = proc.getUiSnapshot();
     for (size_t i = 0; i < pulseparams::kParamCount; ++i) {
         const auto& s = pulseparams::allParams()[i];
@@ -275,14 +416,16 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         }
     }
 
-    // 5. State persistence round-trip (getStateInformation -> setStateInformation)
+    // 5. State persistence round-trip (v1.2+ state + dirty APVTS without processBlock + open editor sync)
     proc.uiSetParam(pulseparams::ParamId::Mod3Amount, 99);
     proc.uiSetParam(pulseparams::ParamId::ExtInLevel, 87);
     proc.uiSetParam(pulseparams::ParamId::GlobalMasterTune, 68);
     proc.setEditorExpanded(false);
-    buf.clear();
-    midi.clear();
-    proc.processBlock(buf, midi);
+    pumpOne();
+    // Mutate an APVTS param directly WITHOUT running processBlock before getStateInformation!
+    if (auto* cutP = proc.apvts().getParameter("cutoff")) {
+        cutP->setValueNotifyingHost(cutP->convertTo0to1(117.0f));
+    }
 
     juce::MemoryBlock stateBlob;
     proc.getStateInformation(stateBlob);
@@ -290,12 +433,43 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
 
     OpenAmPulseProcessor proc2;
     proc2.prepareToPlay(48000.0, 256);
+    std::unique_ptr<OpenAmPulseEditor> ed2(static_cast<OpenAmPulseEditor*>(proc2.createEditor()));
+    check(ed2->panel().isEditorExpanded(), "Fresh editor starts expanded");
     proc2.setStateInformation(stateBlob.getData(), int(stateBlob.getSize()));
     const auto snap2 = proc2.getUiSnapshot();
     check(snap2.getParamValue(pulseparams::ParamId::Mod3Amount) == 99, "State restores Mod3Amount");
     check(snap2.getParamValue(pulseparams::ParamId::ExtInLevel) == 87, "State restores ExtInLevel");
     check(snap2.getParamValue(pulseparams::ParamId::GlobalMasterTune) == 68, "State restores GlobalMasterTune");
+    check(snap2.getParamValue(pulseparams::ParamId::Cutoff) == 117, "State captures dirty APVTS edit without processBlock");
+    check(snap2.globals.startupProgram == 40, "Editing GlobalMasterTune preserves startupProgram 40");
     check(!proc2.isEditorExpanded(), "State restores editorExpanded flag");
+    ed2->panel().refreshSnapshot();
+    check(!ed2->panel().isEditorExpanded(), "Open editor syncs collapsed state on refreshSnapshot after setStateInformation");
+    ed2.reset();
+
+    // 5b. v1.1.0 legacy state restore (XML with APVTS params ONLY, NO ccState / glb* properties)
+    {
+        auto legacyTree = proc2.apvts().copyState();
+        legacyTree.removeProperty("ccState", nullptr);
+        legacyTree.removeProperty("glbTune", nullptr);
+        legacyTree.removeProperty("glbCtrlX", nullptr);
+        legacyTree.removeProperty("glbMidiCh", nullptr);
+        legacyTree.removeProperty("glbDevId", nullptr);
+        legacyTree.removeProperty("editorExpanded", nullptr);
+        juce::MemoryBlock legacyBlob;
+        if (auto xml = legacyTree.createXml()) {
+            juce::AudioProcessor::copyXmlToBinary(*xml, legacyBlob);
+        }
+        OpenAmPulseProcessor procLegacy;
+        procLegacy.prepareToPlay(48000.0, 256);
+        procLegacy.setStateInformation(legacyBlob.getData(), int(legacyBlob.getSize()));
+        const auto snapLeg = procLegacy.getUiSnapshot();
+        check(snapLeg.getParamValue(pulseparams::ParamId::Cutoff) == 117,
+              "Legacy v1.1.0 state without ccState restores APVTS Cutoff into UiSnapshot");
+        check(snapLeg.getParamValue(pulseparams::ParamId::GlobalMasterTune) == 68,
+              "Legacy state without glbTune restores APVTS GlobalMasterTune into UiSnapshot");
+        check(procLegacy.isEditorExpanded(), "Legacy state defaults editorExpanded to true");
+    }
 
     // 6. Teardown safety while async PopupMenu is open (no orphan MenuWindow)
     ed->setSize(pulseui::PulsePanel::kLogicalW, pulseui::PulsePanel::kExpandedH);

@@ -30,8 +30,19 @@ public:
     void setEditorExpanded(bool expanded);
     int currentLogicalH() const { return editorExpanded_ ? kExpandedH : kCompactH; }
 
+    struct UpperKnobInfo {
+        pulseparams::ParamId paramId = pulseparams::ParamId::Count;
+        const char* label = "";
+        int rawVal = 0;
+        float norm01 = 0.0f;
+        bool bipolar = false;
+        juce::String valueStr;
+    };
+
     const PulseEditorDeck& editorDeck() const { return editorDeck_; }
     juce::Rectangle<float> getEditorToggleRect() const;
+    UpperKnobInfo getUpperKnobInfo(int row, int col, bool page2) const;
+    juce::Rectangle<float> getPotRect(int col) const;
     void showPatchBrowserMenu();
 
     std::function<void(bool)> onEditorExpandedChanged;
@@ -63,15 +74,12 @@ private:
     juce::Point<float> getRowLedCenter(int row) const;
     juce::Rectangle<float> getMatrixRowRect(int row) const;
     juce::Rectangle<float> getMatrixCellRect(int row, int col) const;
-    juce::Rectangle<float> getPotRect(int col) const;
     juce::Rectangle<float> getTelemetryRect() const;
     juce::Rectangle<float> getPitchWheelRect() const;
     juce::Rectangle<float> getModWheelRect() const;
     juce::Rectangle<float> getKeyboardRect() const;
 
     int hitTestKeyboard(juce::Point<float> lp) const;
-    int getLiveParamVal(int row, int col, bool page2) const;
-    juce::String formatParamValue(int row, int col, bool page2, int rawVal) const;
     bool cellHasPage2(int row, int col) const;
 
     void applyEditorParam(pulseparams::ParamId id, int rawVal);

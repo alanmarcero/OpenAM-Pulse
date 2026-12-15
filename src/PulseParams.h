@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace pulseparams {
 
@@ -470,6 +471,64 @@ inline void syncKnownRamToCc(const std::array<uint8_t, 0x50>& patchRam, std::arr
     }
 }
 
+// Mirrors only RAM offsets that changed since the prior audio block so queued MIDI CC
+// edits are never overwritten by stale pre-arrival 68HC11 RAM.
+inline void syncChangedRamToCc(const std::array<uint8_t, 0x50>& patchRam,
+                               const std::array<uint8_t, 0x50>& prevPatchRam,
+                               std::array<uint8_t, 128>& ccOut) {
+    for (const auto& s : allParams()) {
+        if (s.cc != kNoCc && s.ramOffset < patchRam.size()
+            && patchRam[s.ramOffset] != prevPatchRam[s.ramOffset]) {
+            ccOut[s.cc] = static_cast<uint8_t>(clampParam(s, int(patchRam[s.ramOffset])));
+        }
+    }
+}
+
+inline void clampAllKnownCcs(std::array<uint8_t, 128>& ccOut) {
+    for (const auto& s : allParams()) {
+        if (s.cc != kNoCc) {
+            ccOut[s.cc] = static_cast<uint8_t>(clampParam(s, int(ccOut[s.cc])));
+        }
+    }
+}
+
+// Single source of truth mapping the 1995 Waldorf Pulse 6x6 front-panel matrix to ParamId.
+// Returns ParamId::Count for matrix utility selectors (Mod Unit Select, GLB Select/Value).
+inline ParamId matrixCellParam(int row, int col, bool page2, bool usingPulsePlus, int modSlot) {
+    if (row < 0 || row > 5 || col < 0 || col > 5) return ParamId::Count;
+    static constexpr ParamId kP1[6][6] = {
+        { ParamId::Osc1Semi,    ParamId::Osc1Shape,   ParamId::Osc2Semi,     ParamId::Osc2Shape,   ParamId::Osc3Semi,      ParamId::Osc3Shape },
+        { ParamId::Lfo1Speed,   ParamId::Lfo2Speed,   ParamId::Osc2Sync,     ParamId::Osc1Level,   ParamId::Osc2Level,     ParamId::Osc3Level },
+        { ParamId::Env1Attack,  ParamId::Env1Decay,   ParamId::Env1Sustain,  ParamId::Env1Release, ParamId::Env1Keytrack,  ParamId::Env1Trigger },
+        { ParamId::PitchModAmt, ParamId::GlideTime,   ParamId::Count,        ParamId::Mod1Source,  ParamId::Mod1Amount,    ParamId::Mod1Dest },
+        { ParamId::ArpActive,   ParamId::ArpTempo,    ParamId::ArpMode,      ParamId::PitchbendScale, ParamId::Count,      ParamId::Count },
+        { ParamId::Cutoff,      ParamId::VcfEnv1Sens, ParamId::VcfModAmt,    ParamId::Resonance,   ParamId::Volume,        ParamId::Panning }
+    };
+    static constexpr ParamId kP2[6][6] = {
+        { ParamId::Osc1Tune,    ParamId::Osc1Pw,      ParamId::Osc2Tune,     ParamId::Osc2Pw,      ParamId::Osc3Tune,      ParamId::Osc3Shape },
+        { ParamId::Lfo1Shape,   ParamId::Lfo2Delay,   ParamId::Osc2Keytrack, ParamId::Osc1Level,   ParamId::ExtInLevel,    ParamId::NoiseLevel },
+        { ParamId::Env2Attack,  ParamId::Env2Decay,   ParamId::Env2Sustain,  ParamId::Env2Release, ParamId::Env2Keytrack,  ParamId::Env2Trigger },
+        { ParamId::PitchModSrc, ParamId::GlideMode,   ParamId::Count,        ParamId::Mod1Source,  ParamId::Mod1Amount,    ParamId::Mod1Dest },
+        { ParamId::ArpRange,    ParamId::ArpClock,    ParamId::ArpMode,      ParamId::PitchbendScale, ParamId::Count,      ParamId::Count },
+        { ParamId::VcfKeytrack, ParamId::VcfVeloSens, ParamId::VcfModSrc,    ParamId::Resonance,   ParamId::VcaVeloSens,   ParamId::Panning }
+    };
+
+    if (row == 1 && col == 4 && page2 && !usingPulsePlus) {
+        return ParamId::Osc2Level;
+    }
+    if (row == 3 && col >= 3 && col <= 5) {
+        const int slot = modSlot & 3;
+        static constexpr ParamId kMod[4][3] = {
+            { ParamId::Mod1Source, ParamId::Mod1Amount, ParamId::Mod1Dest },
+            { ParamId::Mod2Source, ParamId::Mod2Amount, ParamId::Mod2Dest },
+            { ParamId::Mod3Source, ParamId::Mod3Amount, ParamId::Mod3Dest },
+            { ParamId::Mod4Source, ParamId::Mod4Amount, ParamId::Mod4Dest }
+        };
+        return kMod[slot][col - 3];
+    }
+    return page2 ? kP2[row][col] : kP1[row][col];
+}
+
 inline int readGlobalParam(const GlobalState& g, ParamId id) {
     switch (id) {
         case ParamId::GlobalMasterTune:  return g.masterTune;
@@ -520,6 +579,11 @@ inline bool parseGlobalDumpSysex(const uint8_t* data, size_t len, GlobalState& o
     if (data[0] != 0xF0 || data[1] != 0x3E || data[2] != 0x0B || data[4] != 0x08 || data[11] != 0xF7) {
         return false;
     }
+    const uint8_t expectedChk = static_cast<uint8_t>(
+        (int(data[5]) + int(data[6]) + int(data[7]) + int(data[8]) + int(data[9])) & 0x7F);
+    if (data[10] != 0x7F && data[10] != expectedChk) {
+        return false;
+    }
     out.startupProgram = static_cast<uint8_t>(std::clamp<int>(data[5], 0, 99));
     out.masterTune     = static_cast<uint8_t>(std::clamp<int>(data[6], 54, 74));
     out.controlX       = static_cast<uint8_t>(data[7] & 0x7F);
@@ -530,7 +594,7 @@ inline bool parseGlobalDumpSysex(const uint8_t* data, size_t len, GlobalState& o
 
 // Waldorf Pulse Single Program Dump ($00) / Bulk Dump ($01) parser (Manual Appendix C, bytes 6..73)
 inline bool parseProgramDumpSysex(const uint8_t* data, size_t len, std::array<uint8_t, 128>& ccOut) {
-    if (data == nullptr || len < 77) return false;
+    if (data == nullptr || len != 77) return false;
     if (data[0] != 0xF0 || data[1] != 0x3E || data[2] != 0x0B) return false;
     if (data[4] != 0x00 && data[4] != 0x01) return false;
     if (data[76] != 0xF7) return false;
@@ -565,5 +629,125 @@ inline bool parseProgramDumpSysex(const uint8_t* data, size_t len, std::array<ui
     }
     return true;
 }
+
+// Stateful MIDI 1.0 byte-stream reassembler for hardware SCI TX output.
+// Properly handles multi-block SysEx packets, split 2/3-byte channel messages,
+// Running Status, and interleaved 1-byte Realtime messages with zero audio-thread allocs.
+class MidiOutStreamParser {
+public:
+    static constexpr size_t kMaxSysexBytes = 4096;
+
+    enum class EventKind : uint8_t {
+        None,
+        Realtime,
+        ChannelMsg,
+        Sysex
+    };
+
+    struct Event {
+        EventKind kind = EventKind::None;
+        uint8_t shortBytes[3]{ 0, 0, 0 };
+        size_t shortLen = 0;
+        const uint8_t* sysexData = nullptr;
+        size_t sysexLen = 0;
+    };
+
+    MidiOutStreamParser() { sysex_.reserve(kMaxSysexBytes); }
+
+    void reset() {
+        inSysex_ = false;
+        sysexOverflow_ = false;
+        sysex_.clear();
+        runningStatus_ = 0;
+        dataCount_ = 0;
+    }
+
+    Event feed(uint8_t b) {
+        Event ev;
+        // MIDI 1.0 Realtime (0xF8..0xFF) can appear anywhere without disturbing SysEx or Running Status
+        if (b >= 0xF8) {
+            ev.kind = EventKind::Realtime;
+            ev.shortBytes[0] = b;
+            ev.shortLen = 1;
+            return ev;
+        }
+        if (b == 0xF0) {
+            inSysex_ = true;
+            sysexOverflow_ = false;
+            sysex_.clear();
+            sysex_.push_back(0xF0);
+            runningStatus_ = 0;
+            dataCount_ = 0;
+            return ev;
+        }
+        if (inSysex_) {
+            if (b == 0xF7) {
+                const bool overflow = sysexOverflow_;
+                inSysex_ = false;
+                sysexOverflow_ = false;
+                if (overflow) {
+                    sysex_.clear();
+                    return ev;
+                }
+                sysex_.push_back(0xF7);
+                ev.kind = EventKind::Sysex;
+                ev.sysexData = sysex_.data();
+                ev.sysexLen = sysex_.size();
+                return ev;
+            }
+            if (b < 0x80) {
+                if (sysex_.size() >= kMaxSysexBytes - 1) {
+                    sysexOverflow_ = true;
+                    return ev;
+                }
+                sysex_.push_back(b);
+                return ev;
+            }
+            // Non-realtime status aborts incomplete SysEx per MIDI 1.0
+            inSysex_ = false;
+            sysexOverflow_ = false;
+            sysex_.clear();
+        }
+        if (b >= 0xF0) {
+            // System Common (0xF1..0xF7) clears Running Status
+            runningStatus_ = 0;
+            dataCount_ = 0;
+            return ev;
+        }
+        if (b >= 0x80) {
+            runningStatus_ = b;
+            dataCount_ = 0;
+            return ev;
+        }
+        const int need = channelDataLen(runningStatus_);
+        if (need <= 0) return ev;
+
+        data_[dataCount_++] = b;
+        if (dataCount_ < need) return ev;
+
+        ev.kind = EventKind::ChannelMsg;
+        ev.shortBytes[0] = runningStatus_;
+        ev.shortBytes[1] = data_[0];
+        ev.shortBytes[2] = (need == 2) ? data_[1] : 0;
+        ev.shortLen = static_cast<size_t>(1 + need);
+        dataCount_ = 0;
+        return ev;
+    }
+
+private:
+    static int channelDataLen(uint8_t status) {
+        const uint8_t hi = status & 0xF0;
+        if (hi == 0xC0 || hi == 0xD0) return 1;
+        if (hi >= 0x80 && hi <= 0xE0) return 2;
+        return 0;
+    }
+
+    bool inSysex_ = false;
+    bool sysexOverflow_ = false;
+    std::vector<uint8_t> sysex_;
+    uint8_t runningStatus_ = 0;
+    uint8_t data_[2]{ 0, 0 };
+    int dataCount_ = 0;
+};
 
 } // namespace pulseparams
