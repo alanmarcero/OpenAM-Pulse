@@ -53,31 +53,38 @@ void drawWaveformMiniGlyph(juce::Graphics& g, juce::Rectangle<float> r, int shap
     const float yMid = r.getCentreY();
     const float w = r.getWidth();
 
-    if (shapeIdx == 0) {
-        // Pulse wave
-        p.startNewSubPath(x0, yBot);
-        p.lineTo(x0, yTop);
-        p.lineTo(x0 + w * 0.42f, yTop);
-        p.lineTo(x0 + w * 0.42f, yBot);
-        p.lineTo(x1, yBot);
-    } else if (shapeIdx == 1) {
-        // Sawtooth
-        p.startNewSubPath(x0, yBot);
-        p.lineTo(x0 + w * 0.50f, yTop);
-        p.lineTo(x0 + w * 0.50f, yBot);
-        p.lineTo(x1, yTop);
-    } else if (shapeIdx == 2) {
-        // Triangle
-        p.startNewSubPath(x0, yMid);
-        p.lineTo(x0 + w * 0.25f, yTop);
-        p.lineTo(x0 + w * 0.75f, yBot);
-        p.lineTo(x1, yMid);
-    } else if (hasCrossMod) {
-        // Cross-Mod X glyph
-        p.startNewSubPath(x0 + 2.0f, yTop);
-        p.lineTo(x1 - 2.0f, yBot);
-        p.startNewSubPath(x1 - 2.0f, yTop);
-        p.lineTo(x0 + 2.0f, yBot);
+    switch (shapeIdx) {
+        case 0:
+            // Pulse wave
+            p.startNewSubPath(x0, yBot);
+            p.lineTo(x0, yTop);
+            p.lineTo(x0 + w * 0.42f, yTop);
+            p.lineTo(x0 + w * 0.42f, yBot);
+            p.lineTo(x1, yBot);
+            break;
+        case 1:
+            // Sawtooth
+            p.startNewSubPath(x0, yBot);
+            p.lineTo(x0 + w * 0.50f, yTop);
+            p.lineTo(x0 + w * 0.50f, yBot);
+            p.lineTo(x1, yTop);
+            break;
+        case 2:
+            // Triangle
+            p.startNewSubPath(x0, yMid);
+            p.lineTo(x0 + w * 0.25f, yTop);
+            p.lineTo(x0 + w * 0.75f, yBot);
+            p.lineTo(x1, yMid);
+            break;
+        default:
+            if (hasCrossMod) {
+                // Cross-Mod X glyph
+                p.startNewSubPath(x0 + 2.0f, yTop);
+                p.lineTo(x1 - 2.0f, yBot);
+                p.startNewSubPath(x1 - 2.0f, yTop);
+                p.lineTo(x0 + 2.0f, yBot);
+            }
+            break;
     }
 
     g.setColour(col);
@@ -126,14 +133,12 @@ void PulseEditorDeck::buildLayout() {
         const size_t n = params.size();
         if (n == 0) return;
 
-        float totalW = 0.0f;
-        std::vector<float> ws;
-        ws.reserve(n);
+        std::vector<float> ws(n, 1.0f);
+        float totalW = float(n);
         if (weights.size() == n) {
-            for (float wt : weights) { ws.push_back(wt); totalW += wt; }
-        } else {
-            ws.assign(n, 1.0f);
-            totalW = float(n);
+            ws.assign(weights.begin(), weights.end());
+            totalW = 0.0f;
+            for (float wt : ws) totalW += wt;
         }
 
         float cx = bodyX;
@@ -299,10 +304,10 @@ void PulseEditorDeck::drawMiniKnob(juce::Graphics& g,
         const juce::Rectangle<float> lblR(r.getX(), r.getY() + 1.0f, r.getWidth(), 13.0f);
         const bool isPlusBadge = s.pulsePlusOnly;
         g.setFont(juce::FontOptions(8.4f, juce::Font::bold));
-        const juce::Colour lblCol = dragging ? juce::Colour(epal::kCoralBright)
-                                  : (hovered ? juce::Colours::white
-                                             : (isPlusBadge ? juce::Colour(dimmed ? 0xFF8B99AE : epal::kEmerald)
-                                                            : juce::Colour(epal::kSilkMid)));
+        juce::Colour lblCol = juce::Colour(epal::kSilkMid);
+        if (isPlusBadge) lblCol = juce::Colour(dimmed ? 0xFF8B99AE : epal::kEmerald);
+        if (hovered) lblCol = juce::Colours::white;
+        if (dragging) lblCol = juce::Colour(epal::kCoralBright);
         g.setColour(lblCol.withMultipliedAlpha(alpha));
         g.drawText(isPlusBadge ? juce::String(s.shortLabel) + "+" : juce::String(s.shortLabel),
                    lblR, juce::Justification::centred, false);
@@ -321,10 +326,10 @@ void PulseEditorDeck::drawMiniKnob(juce::Graphics& g,
     if (aHigh - aLow > 0.01f) {
         juce::Path valArc;
         valArc.addCentredArc(cx, cy, arcR, arcR, 0.0f, aLow, aHigh, true);
-        const juce::Colour arcCol = isRed ? juce::Colour(0xFFFF4634)
-                                  : (s.pulsePlusOnly ? juce::Colour(epal::kEmerald)
-                                                     : (s.bipolar ? juce::Colour(epal::kCoralBright)
-                                                                  : juce::Colour(epal::kCyanGlow)));
+        juce::Colour arcCol = juce::Colour(epal::kCyanGlow);
+        if (s.bipolar) arcCol = juce::Colour(epal::kCoralBright);
+        if (s.pulsePlusOnly) arcCol = juce::Colour(epal::kEmerald);
+        if (isRed) arcCol = juce::Colour(0xFFFF4634);
         g.setColour(arcCol.withAlpha(0.24f * alpha));
         g.strokePath(valArc, juce::PathStrokeType(3.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.setColour(arcCol.withMultipliedAlpha(alpha));
@@ -349,8 +354,9 @@ void PulseEditorDeck::drawMiniKnob(juce::Graphics& g,
     g.setGradientFill(skirtG);
     g.fillEllipse(cx - skirtR, cy - skirtR, skirtR * 2.0f, skirtR * 2.0f);
 
-    g.setColour(dragging ? juce::Colour(epal::kCoralBright)
-                         : (hovered ? juce::Colour(0x90FFFFFF) : juce::Colour(0x6606090E)));
+    juce::Colour skirtBorder = juce::Colour(hovered ? 0x90FFFFFF : 0x6606090E);
+    if (dragging) skirtBorder = juce::Colour(epal::kCoralBright);
+    g.setColour(skirtBorder);
     g.drawEllipse(cx - skirtR, cy - skirtR, skirtR * 2.0f, skirtR * 2.0f, dragging ? 1.3f : 0.9f);
 
     // Sculpted matte cap
@@ -379,8 +385,9 @@ void PulseEditorDeck::drawMiniKnob(juce::Graphics& g,
     const juce::Rectangle<float> valPill(r.getX() + 2.0f, valY, r.getWidth() - 4.0f, valH);
     g.setColour(juce::Colour(epal::kPillBg));
     g.fillRoundedRectangle(valPill, 3.0f);
-    g.setColour(dragging ? juce::Colour(epal::kCoralBright)
-                         : (hovered ? juce::Colour(epal::kHairlineLit) : juce::Colour(0xFF232E3E)));
+    juce::Colour pillBorder = juce::Colour(hovered ? epal::kHairlineLit : 0xFF232E3E);
+    if (dragging) pillBorder = juce::Colour(epal::kCoralBright);
+    g.setColour(pillBorder);
     g.drawRoundedRectangle(valPill, 3.0f, 0.85f);
 
     const juce::String valStr(pulseparams::formatValue(s, rawVal));
@@ -412,10 +419,9 @@ void PulseEditorDeck::drawToggleControl(juce::Graphics& g,
                                         int rawVal,
                                         bool hovered) const {
     const bool on = (rawVal != 0);
-    const juce::Colour ledCol = (s.id == pulseparams::ParamId::Osc2Sync)
-        ? juce::Colour(epal::kCyanGlow)
-        : ((s.id == pulseparams::ParamId::Osc2Keytrack) ? juce::Colour(epal::kEmerald)
-                                                        : juce::Colour(epal::kCoralBright));
+    juce::Colour ledCol = juce::Colour(epal::kCoralBright);
+    if (s.id == pulseparams::ParamId::Osc2Keytrack) ledCol = juce::Colour(epal::kEmerald);
+    if (s.id == pulseparams::ParamId::Osc2Sync) ledCol = juce::Colour(epal::kCyanGlow);
 
     // Top micro-label
     g.setFont(juce::FontOptions(8.4f, juce::Font::bold));
@@ -430,14 +436,17 @@ void PulseEditorDeck::drawToggleControl(juce::Graphics& g,
 
     g.setColour(juce::Colour(0xFF070A0F));
     g.fillRoundedRectangle(swR.expanded(1.5f), 5.0f);
-    juce::ColourGradient capG(juce::Colour(on ? 0xFF2A3748 : (hovered ? 0xFF242F3F : 0xFF1C2431)),
+    uint32_t capTopHex = hovered ? 0xFF242F3F : 0xFF1C2431;
+    if (on) capTopHex = 0xFF2A3748;
+    juce::ColourGradient capG(juce::Colour(capTopHex),
                               swR.getX(), swR.getY(),
                               juce::Colour(on ? 0xFF1A2330 : 0xFF121822),
                               swR.getX(), swR.getBottom(), false);
     g.setGradientFill(capG);
     g.fillRoundedRectangle(swR, 4.0f);
-    g.setColour(on ? ledCol.withAlpha(0.85f)
-                   : (hovered ? juce::Colour(epal::kHairlineLit) : juce::Colour(epal::kHairline)));
+    juce::Colour swBorder = juce::Colour(hovered ? epal::kHairlineLit : epal::kHairline);
+    if (on) swBorder = ledCol.withAlpha(0.85f);
+    g.setColour(swBorder);
     g.drawRoundedRectangle(swR, 4.0f, on ? 1.15f : 0.9f);
 
     drawMiniJewel(g, { swR.getCentreX(), swR.getY() + 10.0f }, 3.2f, on, ledCol, juce::Colour(0xFF28313D));
@@ -488,7 +497,8 @@ void PulseEditorDeck::drawSegmentedControl(juce::Graphics& g,
     if (isWave) {
         const juce::Rectangle<float> waveR(pad.getCentreX() - 14.0f, pad.getY() + 6.0f, 28.0f, 14.0f);
         drawWaveformMiniGlyph(g, waveR, curIdx, s.fmt == pulseparams::ParamFormat::Osc2Shape, accent);
-    } else {
+    }
+    if (!isWave) {
         g.setFont(juce::FontOptions(9.2f, juce::Font::bold));
         g.setColour(isArpAct && curIdx == 0 ? juce::Colour(epal::kSilkMid) : juce::Colours::white);
         g.drawText(pulseparams::formatValue(s, rawVal),
@@ -503,9 +513,9 @@ void PulseEditorDeck::drawSegmentedControl(juce::Graphics& g,
     for (int i = 0; i < count; ++i) {
         const bool active = (i == curIdx);
         const float dx = dotStartX + float(i) * dotSpacing;
+        const float dotR = active ? 2.4f : 1.6f;
         g.setColour(active ? accent : juce::Colour(0xFF3A4658));
-        g.fillEllipse(dx - (active ? 2.4f : 1.6f), dotY - (active ? 2.4f : 1.6f),
-                      active ? 4.8f : 3.2f, active ? 4.8f : 3.2f);
+        g.fillEllipse(dx - dotR, dotY - dotR, dotR * 2.0f, dotR * 2.0f);
     }
 
     // Bottom readout pill (shows wave name under wave glyph; shows CC legend under text-labeled pads)
@@ -548,8 +558,9 @@ void PulseEditorDeck::drawMenuControl(juce::Graphics& g,
 
     g.setColour(juce::Colour(hovered ? epal::kPillHover : epal::kPillBg).withMultipliedAlpha(alpha));
     g.fillRoundedRectangle(pill, 4.0f);
-    const juce::Colour borderCol = hovered ? juce::Colour(epal::kCoralBright)
-                                 : (isAssigned && compact ? juce::Colour(0xFF3E4F66) : juce::Colour(epal::kHairline));
+    juce::Colour borderCol = juce::Colour(epal::kHairline);
+    if (isAssigned && compact) borderCol = juce::Colour(0xFF3E4F66);
+    if (hovered) borderCol = juce::Colour(epal::kCoralBright);
     g.setColour(borderCol.withMultipliedAlpha(alpha));
     g.drawRoundedRectangle(pill, 4.0f, hovered ? 1.15f : 0.9f);
 
@@ -645,7 +656,8 @@ void PulseEditorDeck::paint(juce::Graphics& g,
 
         // Dynamic live parameter inspection readout on the right (or subtle interaction legend when idle)
         const int inspectIdx = (dragSlotIdx >= 0) ? dragSlotIdx : hoverSlotIdx;
-        if (inspectIdx >= 0 && inspectIdx < int(slots_.size())) {
+        const bool hasInspect = (inspectIdx >= 0 && inspectIdx < int(slots_.size()));
+        if (hasInspect) {
             const auto& s = pulseparams::spec(slots_[size_t(inspectIdx)].id);
             const int v = snap.getParamValue(s.id);
             const juce::String srcTag = (s.cc != pulseparams::kNoCc)
@@ -662,7 +674,8 @@ void PulseEditorDeck::paint(juce::Graphics& g,
             g.setColour(juce::Colour(epal::kSilkWhite));
             g.setFont(juce::FontOptions(9.2f, juce::Font::bold));
             g.drawText(info, pill.reduced(8.0f, 0.0f), juce::Justification::centredRight, true);
-        } else {
+        }
+        if (!hasInspect) {
             g.setColour(juce::Colour(epal::kSilkDim));
             g.setFont(juce::FontOptions(8.7f, juce::Font::plain));
             g.drawText(juce::String(juce::CharPointer_UTF8(
@@ -714,9 +727,8 @@ void PulseEditorDeck::paint(juce::Graphics& g,
                    int(titleX), int(hdr.getY()), int(hdr.getWidth() - 56.0f), int(hdr.getHeight()),
                    juce::Justification::centredLeft, false);
 
-        const juce::Colour tagCol = card.pulsePlusCard
-            ? juce::Colour(snap.usingPulsePlus ? epal::kEmerald : 0xFF8B99AE)
-            : (card.coralTag ? juce::Colour(epal::kCoral) : juce::Colour(epal::kSilkWhite));
+        juce::Colour tagCol = juce::Colour(card.coralTag ? epal::kCoral : epal::kSilkWhite);
+        if (card.pulsePlusCard) tagCol = juce::Colour(snap.usingPulsePlus ? epal::kEmerald : 0xFF8B99AE);
         drawSlantedCardTag(g, hdr, card.pulsePlusCard ? 46.0f : 40.0f, card.tag, tagCol);
 
         g.setColour(juce::Colour(card.coralTag && !cardDimmed ? 0x99E6704B : epal::kHairline));

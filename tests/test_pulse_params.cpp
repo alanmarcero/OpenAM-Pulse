@@ -37,7 +37,8 @@ static void testSpecCatalogIntegrity() {
 
         if (s.cc == kNoCc) {
             ++globalCount;
-        } else {
+        }
+        if (s.cc != kNoCc) {
             CHECK(s.cc <= 127, "Valid 7-bit MIDI CC");
             CHECK(seenCcs.insert(s.cc).second, "Unique MIDI CC per sound parameter");
             CHECK(indexForCc(s.cc) == static_cast<int>(i), "indexForCc round-trips");
@@ -246,12 +247,12 @@ static void testMidiOutStreamParser() {
         const auto ev = parser.feed(syx[i]);
         if (i < 11) {
             CHECK(ev.kind == MidiOutStreamParser::EventKind::None, "Partial SysEx buffers cleanly");
-        } else {
-            CHECK(ev.kind == MidiOutStreamParser::EventKind::Sysex && ev.sysexLen == 12,
-                  "Completed split SysEx reassembles across arbitrary byte chunks");
-            CHECK(parseGlobalDumpSysex(ev.sysexData, ev.sysexLen, gParsed), "Reassembled SysEx parses cleanly");
-            ++sysexCount;
+            continue;
         }
+        CHECK(ev.kind == MidiOutStreamParser::EventKind::Sysex && ev.sysexLen == 12,
+              "Completed split SysEx reassembles across arbitrary byte chunks");
+        CHECK(parseGlobalDumpSysex(ev.sysexData, ev.sysexLen, gParsed), "Reassembled SysEx parses cleanly");
+        ++sysexCount;
     }
     CHECK(realtimeCount == 1 && sysexCount == 1 && gParsed.masterTune == 68 && gParsed.midiChannel == 5,
           "Split SysEx + interleaved Realtime verified");

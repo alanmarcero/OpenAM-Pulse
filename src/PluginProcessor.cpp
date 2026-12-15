@@ -515,11 +515,18 @@ void OpenAmPulseProcessor::processUiCommands() {
 
                     if (c.bytes.size() == 2 && (c.bytes[0] & 0xF0) == 0xC0) {
                         virtualProgram_ = uint8_t(std::clamp<int>(c.bytes[1] & 0x7F, 0, 99));
-                    } else if (c.bytes.size() == 3) {
+                        break;
+                    }
+                    if (c.bytes.size() == 3) {
                         const uint8_t st = c.bytes[0] & 0xF0;
                         const uint8_t n = c.bytes[1] & 0x7F;
-                        if (st == 0x90 && c.bytes[2] > 0) heldNotes_[n] = true;
-                        else if (st == 0x80 || (st == 0x90 && c.bytes[2] == 0)) heldNotes_[n] = false;
+                        if (st == 0x90 && c.bytes[2] > 0) {
+                            heldNotes_[n] = true;
+                            break;
+                        }
+                        if (st == 0x80 || (st == 0x90 && c.bytes[2] == 0)) {
+                            heldNotes_[n] = false;
+                        }
                     }
                 }
                 break;
@@ -643,19 +650,31 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         auto msg = metadata.getMessage();
         const uint8_t* raw = msg.getRawData();
         const int sz = msg.getRawDataSize();
-        if (raw && sz > 0) {
-            mirrorIncomingMidi(raw, size_t(sz));
-            board_.queueMidiMessage(raw, size_t(sz));
-            if (msg.isNoteOn()) heldNotes_[msg.getNoteNumber() & 0x7F] = true;
-            else if (msg.isNoteOff()) heldNotes_[msg.getNoteNumber() & 0x7F] = false;
-            else if (msg.isAllNotesOff() || msg.isAllSoundOff()) heldNotes_.fill(false);
-            else if (msg.isPitchWheel()) {
-                pitchBendNorm_ = (float(msg.getPitchWheelValue()) - 8192.0f) / 8192.0f;
-            } else if (msg.isController() && msg.getControllerNumber() == 1) {
-                modWheelNorm_ = float(msg.getControllerValue()) / 127.0f;
-            } else if (msg.isProgramChange()) {
-                virtualProgram_ = uint8_t(std::clamp(msg.getProgramChangeNumber(), 0, 99));
-            }
+        if (raw == nullptr || sz <= 0) continue;
+        mirrorIncomingMidi(raw, size_t(sz));
+        board_.queueMidiMessage(raw, size_t(sz));
+        if (msg.isNoteOn()) {
+            heldNotes_[msg.getNoteNumber() & 0x7F] = true;
+            continue;
+        }
+        if (msg.isNoteOff()) {
+            heldNotes_[msg.getNoteNumber() & 0x7F] = false;
+            continue;
+        }
+        if (msg.isAllNotesOff() || msg.isAllSoundOff()) {
+            heldNotes_.fill(false);
+            continue;
+        }
+        if (msg.isPitchWheel()) {
+            pitchBendNorm_ = (float(msg.getPitchWheelValue()) - 8192.0f) / 8192.0f;
+            continue;
+        }
+        if (msg.isController() && msg.getControllerNumber() == 1) {
+            modWheelNorm_ = float(msg.getControllerValue()) / 127.0f;
+            continue;
+        }
+        if (msg.isProgramChange()) {
+            virtualProgram_ = uint8_t(std::clamp(msg.getProgramChangeNumber(), 0, 99));
         }
     }
     midiMessages.clear();
@@ -730,12 +749,13 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                     ccState_[cc] = static_cast<uint8_t>(pulseparams::clampParam(s, int(val)));
                 }
             }
-            if (forwardMidiOut) {
-                if (ev.shortLen == 2) {
-                    midiMessages.addEvent(juce::MidiMessage(ev.shortBytes[0], ev.shortBytes[1]), 0);
-                } else if (ev.shortLen == 3) {
-                    midiMessages.addEvent(juce::MidiMessage(ev.shortBytes[0], ev.shortBytes[1], ev.shortBytes[2]), 0);
-                }
+            if (!forwardMidiOut) continue;
+            if (ev.shortLen == 2) {
+                midiMessages.addEvent(juce::MidiMessage(ev.shortBytes[0], ev.shortBytes[1]), 0);
+                continue;
+            }
+            if (ev.shortLen == 3) {
+                midiMessages.addEvent(juce::MidiMessage(ev.shortBytes[0], ev.shortBytes[1], ev.shortBytes[2]), 0);
             }
         }
     }
@@ -745,10 +765,12 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     if (board_.isRomLoaded()) {
         const auto st = board_.getState();
         if (st.bootComplete) {
-            if (!hasLastPatchRam_) {
+            const bool hadPrevRam = hasLastPatchRam_;
+            if (!hadPrevRam) {
                 pulseparams::syncKnownRamToCc(st.patchRam, ccState_);
                 hasLastPatchRam_ = true;
-            } else if (!pendingStateReplay_) {
+            }
+            if (hadPrevRam && !pendingStateReplay_) {
                 pulseparams::syncChangedRamToCc(st.patchRam, lastPatchRam_, ccState_);
             }
             lastPatchRam_ = st.patchRam;
@@ -902,7 +924,8 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
 
     // 4. Restore program and schedule edit-buffer replay onto live hardware so unsaved tweaks survive reload
     const int prog = tree.getProperty("program", -1);
-    if (prog >= 0 && prog < 100) {
+    const bool hasValidProg = (prog >= 0 && prog < 100);
+    if (hasValidProg) {
         virtualProgram_ = uint8_t(prog);
         if (board_.isRomLoaded()) {
             const uint8_t ch = pulseparams::activeChannelZeroBased(globals_.midiChannel);
@@ -913,7 +936,8 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
             pendingStateReplay_ = true;
             pendingReplayDelaySamples_ = int(sampleRate_ * 0.08);
         }
-    } else if (board_.isRomLoaded() && hasCcBlob) {
+    }
+    if (!hasValidProg && board_.isRomLoaded() && hasCcBlob) {
         pendingSyncDelaySamples_ = 0;
         pendingStateReplay_ = true;
         pendingReplayDelaySamples_ = int(sampleRate_ * 0.05);

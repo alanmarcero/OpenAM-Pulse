@@ -41,6 +41,7 @@ public:
 
     const PulseEditorDeck& editorDeck() const { return editorDeck_; }
     juce::Rectangle<float> getEditorToggleRect() const;
+    juce::Rectangle<float> getMasterKnobRect() const;
     UpperKnobInfo getUpperKnobInfo(int row, int col, bool page2) const;
     juce::Rectangle<float> getPotRect(int col) const;
     void showPatchBrowserMenu();
@@ -68,7 +69,6 @@ private:
     juce::Rectangle<float> getPatchBannerRect() const;
     juce::Rectangle<float> getPatchStepRect(bool next) const;
     juce::Rectangle<float> getTopBtnRect(int idx) const; // 0=LOAD ROM, 1=LOAD .SYX, 2=SAVE .SYX, 3=Prn, 4=REBOOT
-    juce::Rectangle<float> getMasterKnobRect() const;
     juce::Rectangle<float> getDisplayWindowRect() const;
     juce::Rectangle<float> getHwButtonRect(int idx) const; // 0=DOWN, 1=UP, 2=MODE, 3=SHIFT
     juce::Point<float> getRowLedCenter(int row) const;
@@ -82,7 +82,10 @@ private:
     int hitTestKeyboard(juce::Point<float> lp) const;
     bool cellHasPage2(int row, int col) const;
 
+    void beginActiveParamGesture(juce::RangedAudioParameter* param);
+    void endActiveParamGesture();
     void applyEditorParam(pulseparams::ParamId id, int rawVal);
+    void applyDiscreteEditorParam(pulseparams::ParamId id, int rawVal);
     void openEditorParamMenu(int slotIdx);
     void openRomChooser();
     void openSysexLoadChooser();
@@ -120,12 +123,14 @@ private:
 
     // Interactive state
     int dragPotIdx_ = -1;
+    pulseparams::ParamId dragPotParam_ = pulseparams::ParamId::Count;
     int dragEditorSlot_ = -1;
     bool dragMaster_ = false;
     bool dragPitch_ = false;
     bool dragMod_ = false;
     float dragStartY_ = 0.0f;
     float dragStartVal_ = 0.0f;
+    juce::RangedAudioParameter* activeGestureParam_ = nullptr;
     int heldHwBtn_ = -1;
     int mouseMidiNote_ = -1;
 
