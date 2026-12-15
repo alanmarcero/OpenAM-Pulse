@@ -240,6 +240,19 @@ void OpenAmPulseProcessor::uiSetParam(pulseparams::ParamId id, int rawValue) {
     c.arg2 = clamped;
     pushCmd(std::move(c));
 
+    {
+        std::lock_guard<std::mutex> lock(snapMutex_);
+        if (s.cc == pulseparams::kNoCc) {
+            pulseparams::writeGlobalParam(snapshot_.globals, id, clamped);
+        }
+        if (s.cc != pulseparams::kNoCc) {
+            snapshot_.ccValues[s.cc] = static_cast<uint8_t>(clamped);
+            if (!snapshot_.hw.romLoaded && s.ramOffset < snapshot_.hw.patchRam.size()) {
+                snapshot_.hw.patchRam[s.ramOffset] = static_cast<uint8_t>(clamped);
+            }
+        }
+    }
+
     if (auto* param = apvts_.getParameter(s.apvtsId)) {
         const float norm = param->convertTo0to1(static_cast<float>(clamped));
         if (std::fabs(param->getValue() - norm) > 1.0e-5f) {
@@ -288,8 +301,16 @@ void OpenAmPulseProcessor::uiSetModWheel(float norm0To1) {
 }
 
 void OpenAmPulseProcessor::uiSetMasterGain(float gain0To1) {
+    const float clamped = std::clamp(gain0To1, 0.0f, 1.5f);
+    {
+        std::lock_guard<std::mutex> lock(snapMutex_);
+        snapshot_.masterGain = clamped;
+    }
     if (auto* param = apvts_.getParameter("master_gain")) {
-        param->setValueNotifyingHost(param->convertTo0to1(std::clamp(gain0To1, 0.0f, 1.5f)));
+        const float norm = param->convertTo0to1(clamped);
+        if (std::fabs(param->getValue() - norm) > 1.0e-5f) {
+            param->setValueNotifyingHost(norm);
+        }
     }
 }
 
