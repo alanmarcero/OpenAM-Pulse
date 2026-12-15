@@ -286,7 +286,7 @@ void PulseEditorDeck::drawMiniKnob(juce::Graphics& g,
     const float cx = r.getCentreX();
     const float skirtR = compact ? 13.0f : 15.8f;
     const float capR   = compact ? 9.8f  : 11.8f;
-    const float cy     = compact ? (r.getY() + 21.0f) : (r.getY() + 38.5f);
+    const float cy     = compact ? (r.getY() + 22.5f) : (r.getY() + 38.5f);
 
     const float startA = -2.356f;
     const float endA   =  2.356f;
@@ -558,16 +558,16 @@ void PulseEditorDeck::drawMenuControl(juce::Graphics& g,
     g.setFont(juce::FontOptions(compact ? 9.3f : 9.0f, juce::Font::bold));
     g.setColour((isAssigned ? juce::Colour(epal::kSilkWhite) : juce::Colour(epal::kSilkDim))
                     .withMultipliedAlpha(alpha));
-    g.drawText(valStr, pill.withTrimmedLeft(6.0f).withTrimmedRight(15.0f),
+    g.drawText(valStr, pill.withTrimmedLeft(5.0f).withTrimmedRight(13.0f),
                juce::Justification::centredLeft, true);
 
     // Crisp vector downward chevron
-    const float ax = pill.getRight() - 8.5f;
+    const float ax = pill.getRight() - 7.5f;
     const float ay = pill.getCentreY();
     juce::Path chev;
-    chev.startNewSubPath(ax - 3.2f, ay - 1.5f);
-    chev.lineTo(ax, ay + 2.0f);
-    chev.lineTo(ax + 3.2f, ay - 1.5f);
+    chev.startNewSubPath(ax - 2.8f, ay - 1.4f);
+    chev.lineTo(ax, ay + 1.9f);
+    chev.lineTo(ax + 2.8f, ay - 1.4f);
     g.setColour(juce::Colour(hovered ? epal::kCoralBright : epal::kSilkMid).withMultipliedAlpha(alpha));
     g.strokePath(chev, juce::PathStrokeType(1.35f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
 

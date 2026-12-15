@@ -128,6 +128,13 @@ static void testGlobalAndProgramSysexRoundTrips() {
           && gOut.midiChannel == 21 && gOut.deviceId == 12,
           "Global dump fields round-trip verbatim");
 
+    // Broadcast checksum 0x7F is accepted; corrupted checksum is rejected
+    buf[10] = 0x7F;
+    CHECK(parseGlobalDumpSysex(buf, 12, gOut), "Accept broadcast checksum 0x7F");
+    buf[10] = static_cast<uint8_t>((expectedChk + 1) & 0x7F);
+    CHECK(!parseGlobalDumpSysex(buf, 12, gOut), "Reject corrupted global checksum");
+    buf[10] = expectedChk;
+
     // Reject malformed Global dumps
     CHECK(!parseGlobalDumpSysex(nullptr, 12, gOut), "Reject null pointer");
     CHECK(!parseGlobalDumpSysex(buf, 11, gOut), "Reject truncated global dump");
@@ -173,15 +180,113 @@ static void testGlobalAndProgramSysexRoundTrips() {
     CHECK(ccOut[50] == 88 && ccOut[10] == 78, "VCF Cutoff & Pan parsed cleanly");
     CHECK(ccOut[49] == 99 && ccOut[22] == 6 && ccOut[23] == 110, "Pulse+ Ext In & CV2 parsed cleanly");
 
+    // Multi-program bank dump (> 77 bytes) must not overwrite edit buffer with patch 0
+    std::vector<uint8_t> bank(154, 0);
+    std::copy(dump.begin(), dump.end(), bank.begin());
+    std::copy(dump.begin(), dump.end(), bank.begin() + 77);
+    CHECK(!parseProgramDumpSysex(bank.data(), bank.size(), ccOut), "Reject concatenated multi-program bank dump");
+
     CHECK(!parseProgramDumpSysex(dump.data(), 76, ccOut), "Reject truncated 76-byte dump");
     dump[4] = 0x05;
     CHECK(!parseProgramDumpSysex(dump.data(), dump.size(), ccOut), "Reject unknown dump function code");
+}
+
+static void testDiffRamSyncAndMatrixMap() {
+    std::array<uint8_t, 0x50> prevRam{};
+    std::array<uint8_t, 0x50> curRam{};
+    prevRam[0x40] = 78; // Stale Cutoff in hardware RAM
+    curRam[0x40]  = 78; // Unchanged while queued MIDI CC=120 is still in flight
+    prevRam[0x47] = 32; // Old Resonance
+    curRam[0x47]  = 95; // Hardware pot changed Resonance to 95
+
+    std::array<uint8_t, 128> cc{};
+    initDefaultCcState(cc);
+    cc[50] = 120; // Pending Full Editor Cutoff drag
+    cc[56] = 32;  // Old Resonance
+
+    syncChangedRamToCc(curRam, prevRam, cc);
+    CHECK(cc[50] == 120, "Unchanged stale RAM does NOT snap back in-flight Full Editor edit");
+    CHECK(cc[56] == 95,  "Changed hardware RAM byte DOES mirror into ccState");
+
+    // Verify matrixCellParam parity across Pulse vs Pulse+ and all 4 Mod slots
+    CHECK(matrixCellParam(5, 0, false, false, 0) == ParamId::Cutoff, "Row 5 Col 0 P1 == Cutoff");
+    CHECK(matrixCellParam(5, 5, false, false, 0) == ParamId::Panning, "Row 5 Col 5 P1 == Panning");
+    CHECK(matrixCellParam(1, 4, true, false, 0) == ParamId::Osc2Level, "Row 1 Col 4 P2 on Pulse == Osc2Level");
+    CHECK(matrixCellParam(1, 4, true, true, 0) == ParamId::ExtInLevel, "Row 1 Col 4 P2 on Pulse+ == ExtInLevel");
+    CHECK(matrixCellParam(3, 2, false, false, 2) == ParamId::Count, "Row 3 Col 2 == Mod Unit utility selector");
+    CHECK(matrixCellParam(3, 4, false, false, 2) == ParamId::Mod3Amount, "Row 3 Col 4 slot 2 == Mod3Amount");
+    CHECK(matrixCellParam(4, 1, true, false, 0) == ParamId::ArpClock, "Row 4 Col 1 P2 == ArpClock");
+    CHECK(matrixCellParam(4, 3, false, false, 0) == ParamId::PitchbendScale, "Row 4 Col 3 == PitchbendScale");
+    CHECK(matrixCellParam(4, 4, false, false, 0) == ParamId::Count, "Row 4 Col 4 == GLB Select");
+}
+
+static void testMidiOutStreamParser() {
+    MidiOutStreamParser parser;
+
+    // 1. Multi-block 12-byte Global Dump with interleaved 0xF8 MIDI Clock byte
+    GlobalState gIn;
+    gIn.startupProgram = 12;
+    gIn.masterTune = 68;
+    gIn.controlX = 71;
+    gIn.midiChannel = 5;
+    gIn.deviceId = 9;
+    uint8_t syx[12]{};
+    buildGlobalDumpSysex(syx, gIn);
+
+    int realtimeCount = 0;
+    int sysexCount = 0;
+    GlobalState gParsed{};
+    for (size_t i = 0; i < 12; ++i) {
+        if (i == 6) {
+            const auto rt = parser.feed(0xF8);
+            CHECK(rt.kind == MidiOutStreamParser::EventKind::Realtime && rt.shortBytes[0] == 0xF8,
+                  "Interleaved MIDI Clock emits Realtime without breaking SysEx");
+            ++realtimeCount;
+        }
+        const auto ev = parser.feed(syx[i]);
+        if (i < 11) {
+            CHECK(ev.kind == MidiOutStreamParser::EventKind::None, "Partial SysEx buffers cleanly");
+        } else {
+            CHECK(ev.kind == MidiOutStreamParser::EventKind::Sysex && ev.sysexLen == 12,
+                  "Completed split SysEx reassembles across arbitrary byte chunks");
+            CHECK(parseGlobalDumpSysex(ev.sysexData, ev.sysexLen, gParsed), "Reassembled SysEx parses cleanly");
+            ++sysexCount;
+        }
+    }
+    CHECK(realtimeCount == 1 && sysexCount == 1 && gParsed.masterTune == 68 && gParsed.midiChannel == 5,
+          "Split SysEx + interleaved Realtime verified");
+
+    // 2. MIDI Running Status stream (1 status byte 0xB2 + 3 consecutive CC pairs)
+    const uint8_t runningStream[] = { 0xB2, 50, 100, 56, 80, 10, 42 };
+    std::vector<std::array<uint8_t, 3>> msgs;
+    for (uint8_t b : runningStream) {
+        const auto ev = parser.feed(b);
+        if (ev.kind == MidiOutStreamParser::EventKind::ChannelMsg) {
+            CHECK(ev.shortLen == 3, "Running-status CC has length 3");
+            msgs.push_back({ ev.shortBytes[0], ev.shortBytes[1], ev.shortBytes[2] });
+        }
+    }
+    CHECK(msgs.size() == 3, "Running Status emits all 3 CCs");
+    CHECK(msgs[0][0] == 0xB2 && msgs[0][1] == 50 && msgs[0][2] == 100, "Running Status CC 1 exact");
+    CHECK(msgs[1][0] == 0xB2 && msgs[1][1] == 56 && msgs[1][2] == 80,  "Running Status CC 2 exact");
+    CHECK(msgs[2][0] == 0xB2 && msgs[2][1] == 10 && msgs[2][2] == 42,  "Running Status CC 3 exact");
+
+    // 3. Aborted SysEx followed immediately by a 2-byte Program Change
+    CHECK(parser.feed(0xF0).kind == MidiOutStreamParser::EventKind::None, "Start SysEx");
+    CHECK(parser.feed(0x3E).kind == MidiOutStreamParser::EventKind::None, "SysEx payload");
+    CHECK(parser.feed(0xC0).kind == MidiOutStreamParser::EventKind::None, "Status aborts incomplete SysEx");
+    const auto pcEv = parser.feed(40);
+    CHECK(pcEv.kind == MidiOutStreamParser::EventKind::ChannelMsg && pcEv.shortLen == 2
+          && pcEv.shortBytes[0] == 0xC0 && pcEv.shortBytes[1] == 40,
+          "Program Change after aborted SysEx reassembles cleanly");
 }
 
 int main() {
     testSpecCatalogIntegrity();
     testFormattingSemantics();
     testGlobalAndProgramSysexRoundTrips();
+    testDiffRamSyncAndMatrixMap();
+    testMidiOutStreamParser();
 
     if (gFails == 0) {
         std::printf("ALL 72-PARAM PULSE SPEC & SYSEX UNIT TESTS PASSED!\n");

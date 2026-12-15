@@ -29,13 +29,6 @@ const char* getFactoryPatchHint(int idx0to99) {
     return kRomHints[idx0to99 - 40];
 }
 
-int expectedChannelDataLen(uint8_t status) {
-    const uint8_t hi = status & 0xF0;
-    if (hi == 0xC0 || hi == 0xD0) return 1;
-    if (hi >= 0x80 && hi <= 0xE0) return 2;
-    return 0;
-}
-
 } // namespace
 
 juce::AudioProcessorValueTreeState::ParameterLayout OpenAmPulseProcessor::createParamLayout() {
@@ -148,6 +141,7 @@ bool OpenAmPulseProcessor::bootSelectedRom(bool preserveNvram) {
 
     const bool ok = board_.bootToReady(150000000);
     engine_.reset();
+    txParser_.reset();
     if (ok) {
         board_.saveNvram(savedNvram_.data());
         hasSavedNvram_ = true;
@@ -155,11 +149,14 @@ bool OpenAmPulseProcessor::bootSelectedRom(bool preserveNvram) {
         const auto st = board_.getState();
         currentProgram_.store(st.program);
         pulseparams::syncKnownRamToCc(st.patchRam, ccState_);
+        lastPatchRam_ = st.patchRam;
+        hasLastPatchRam_ = true;
         lastSyncedProgram_ = st.program;
         pendingSyncDelaySamples_ = int(sampleRate_ * 0.05);
         return true;
     }
 
+    hasLastPatchRam_ = false;
     romStatus_ = "BOOT TIMEOUT";
     return false;
 }
@@ -362,7 +359,6 @@ void OpenAmPulseProcessor::applyParamToHardware(pulseparams::ParamId id, int raw
     }
 
     if (s.cc == pulseparams::kNoCc) {
-        globals_.startupProgram = board_.isRomLoaded() ? board_.getState().program : globals_.startupProgram;
         pulseparams::writeGlobalParam(globals_, id, clamped);
         uint8_t sysex[12]{};
         const size_t len = pulseparams::buildGlobalDumpSysex(sysex, globals_);
@@ -374,6 +370,38 @@ void OpenAmPulseProcessor::applyParamToHardware(pulseparams::ParamId id, int raw
     const uint8_t ch = pulseparams::activeChannelZeroBased(globals_.midiChannel);
     const uint8_t msg[3] = { static_cast<uint8_t>(0xB0 | ch), s.cc, static_cast<uint8_t>(clamped) };
     board_.queueMidiMessage(msg, 3);
+}
+
+void OpenAmPulseProcessor::replayEditBufferToHardware() {
+    if (!board_.isRomLoaded()) return;
+
+    uint8_t sysex[12]{};
+    const size_t len = pulseparams::buildGlobalDumpSysex(sysex, globals_);
+    board_.queueMidiMessage(sysex, len);
+
+    const uint8_t ch = pulseparams::activeChannelZeroBased(globals_.midiChannel);
+    for (const auto& s : pulseparams::allParams()) {
+        if (s.cc == pulseparams::kNoCc) continue;
+        const uint8_t val = static_cast<uint8_t>(pulseparams::clampParam(s, int(ccState_[s.cc])));
+        const uint8_t msg[3] = { static_cast<uint8_t>(0xB0 | ch), s.cc, val };
+        board_.queueMidiMessage(msg, 3);
+    }
+    suppressSyncMidiOutSamples_ = int(sampleRate_ * 0.40);
+}
+
+void OpenAmPulseProcessor::syncDirtyApvtsToMirror() {
+    for (auto& ap : autoParams_) {
+        if (!ap.raw) continue;
+        const auto& s = pulseparams::spec(ap.paramId);
+        const int cur = pulseparams::clampParam(s, int(std::lround(ap.raw->load())));
+        if (cur == ap.lastSent) continue;
+        ap.lastSent = cur;
+        if (s.cc == pulseparams::kNoCc) {
+            pulseparams::writeGlobalParam(globals_, ap.paramId, cur);
+            continue;
+        }
+        ccState_[s.cc] = static_cast<uint8_t>(cur);
+    }
 }
 
 void OpenAmPulseProcessor::sendHardwareSyncRequests() {
@@ -419,22 +447,48 @@ void OpenAmPulseProcessor::processUiCommands() {
 
     for (auto& c : local) {
         switch (c.type) {
-            case CmdType::ButtonState:
-                board_.setButton(static_cast<pulse::PulseBoard::Button>(c.arg1), c.arg2 != 0);
+            case CmdType::ButtonState: {
+                const int btnIdx = std::clamp(c.arg1, 0, 3);
+                const bool pressed = (c.arg2 != 0);
+                board_.setButton(static_cast<pulse::PulseBoard::Button>(btnIdx), pressed);
+                if (!board_.isRomLoaded() && pressed && !virtualBtnPrev_[btnIdx]) {
+                    if (btnIdx == pulse::PulseBoard::BtnDown)  virtualProgram_ = uint8_t((virtualProgram_ + 99) % 100);
+                    if (btnIdx == pulse::PulseBoard::BtnUp)    virtualProgram_ = uint8_t((virtualProgram_ + 1) % 100);
+                    if (btnIdx == pulse::PulseBoard::BtnMode)  virtualActiveRow_ = uint8_t((virtualActiveRow_ + 1) % 6);
+                    if (btnIdx == pulse::PulseBoard::BtnShift) virtualShiftPage2_ = !virtualShiftPage2_;
+                }
+                virtualBtnPrev_[btnIdx] = pressed;
                 break;
+            }
 
             case CmdType::ButtonTap: {
                 const int idx = std::clamp(c.arg1, 0, 3);
                 board_.setButton(static_cast<pulse::PulseBoard::Button>(idx), true);
                 tapReleaseSamples_[idx] = int(sampleRate_ * 0.14);
+                if (!board_.isRomLoaded()) {
+                    if (idx == pulse::PulseBoard::BtnDown)  virtualProgram_ = uint8_t((virtualProgram_ + 99) % 100);
+                    if (idx == pulse::PulseBoard::BtnUp)    virtualProgram_ = uint8_t((virtualProgram_ + 1) % 100);
+                    if (idx == pulse::PulseBoard::BtnMode)  virtualActiveRow_ = uint8_t((virtualActiveRow_ + 1) % 6);
+                    if (idx == pulse::PulseBoard::BtnShift) virtualShiftPage2_ = !virtualShiftPage2_;
+                }
                 break;
             }
 
             case CmdType::PotValue:
                 board_.setPot(uint8_t(c.arg1), uint8_t(c.arg2));
+                if (!board_.isRomLoaded() && virtualActiveRow_ == 3 && c.arg1 == 2) {
+                    virtualModSlot_ = uint8_t(std::clamp(c.arg2 >> 6, 0, 3));
+                }
                 break;
 
             case CmdType::SelectRowPage:
+                if (!board_.isRomLoaded()) {
+                    virtualActiveRow_ = uint8_t(std::clamp(c.arg1, 0, 5));
+                    virtualShiftPage2_ = (c.arg2 != 0);
+                    pendingRowTarget_ = -1;
+                    pendingPageTarget_ = -1;
+                    break;
+                }
                 pendingRowTarget_ = c.arg1;
                 pendingPageTarget_ = c.arg2;
                 break;
@@ -459,7 +513,9 @@ void OpenAmPulseProcessor::processUiCommands() {
                     mirrorIncomingMidi(c.bytes.data(), c.bytes.size());
                     board_.queueMidiMessage(c.bytes.data(), c.bytes.size());
 
-                    if (c.bytes.size() == 3) {
+                    if (c.bytes.size() == 2 && (c.bytes[0] & 0xF0) == 0xC0) {
+                        virtualProgram_ = uint8_t(std::clamp<int>(c.bytes[1] & 0x7F, 0, 99));
+                    } else if (c.bytes.size() == 3) {
                         const uint8_t st = c.bytes[0] & 0xF0;
                         const uint8_t n = c.bytes[1] & 0x7F;
                         if (st == 0x90 && c.bytes[2] > 0) heldNotes_[n] = true;
@@ -545,7 +601,7 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     if (pendingStepCooldown_ > 0) {
         pendingStepCooldown_ -= numSamples;
     }
-    if (pendingStepCooldown_ <= 0 && (pendingRowTarget_ >= 0 || pendingPageTarget_ >= 0)) {
+    if (board_.isRomLoaded() && pendingStepCooldown_ <= 0 && (pendingRowTarget_ >= 0 || pendingPageTarget_ >= 0)) {
         const auto st = board_.getState();
         if (pendingRowTarget_ >= 0 && st.activeRow != pendingRowTarget_) {
             board_.setButton(pulse::PulseBoard::BtnMode, true);
@@ -561,11 +617,21 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         }
     }
 
+    if (pendingReplayDelaySamples_ > 0) {
+        pendingReplayDelaySamples_ -= numSamples;
+        if (pendingReplayDelaySamples_ <= 0) {
+            pendingReplayDelaySamples_ = 0;
+            pendingStateReplay_ = false;
+            replayEditBufferToHardware();
+        }
+    }
     if (pendingSyncDelaySamples_ > 0) {
         pendingSyncDelaySamples_ -= numSamples;
         if (pendingSyncDelaySamples_ <= 0) {
             pendingSyncDelaySamples_ = 0;
-            sendHardwareSyncRequests();
+            if (!pendingStateReplay_) {
+                sendHardwareSyncRequests();
+            }
         }
     }
     if (suppressSyncMidiOutSamples_ > 0) {
@@ -587,6 +653,8 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 pitchBendNorm_ = (float(msg.getPitchWheelValue()) - 8192.0f) / 8192.0f;
             } else if (msg.isController() && msg.getControllerNumber() == 1) {
                 modWheelNorm_ = float(msg.getControllerValue()) / 127.0f;
+            } else if (msg.isProgramChange()) {
+                virtualProgram_ = uint8_t(std::clamp(msg.getProgramChangeNumber(), 0, 99));
             }
         }
     }
@@ -628,95 +696,67 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         }
     }
 
-    // 6. Drain hardware MIDI Out bytes (CCs, Arpeggiator notes, SysEx dumps) from Master SCI TX
+    // 6. Drain hardware MIDI Out bytes via stateful MIDI 1.0 reassembler (handles multi-block SysEx,
+    //    split channel messages, Running Status, and interleaved Realtime without audio-thread allocs)
     uint8_t outByte = 0;
-    std::vector<uint8_t> outStream;
+    const bool forwardMidiOut = (suppressSyncMidiOutSamples_ <= 0);
     while (board_.popMidiOutByte(outByte)) {
-        outStream.push_back(outByte);
-
-        if (outByte == 0xF0) {
-            capturingSysex_ = true;
-            sysexAccum_.clear();
-            sysexAccum_.push_back(0xF0);
-            continue;
-        }
-        if (capturingSysex_) {
-            sysexAccum_.push_back(outByte);
-            if (outByte == 0xF7) {
-                capturingSysex_ = false;
-                pulseparams::parseProgramDumpSysex(sysexAccum_.data(), sysexAccum_.size(), ccState_);
-                pulseparams::parseGlobalDumpSysex(sysexAccum_.data(), sysexAccum_.size(), globals_);
+        const auto ev = txParser_.feed(outByte);
+        if (ev.kind == pulseparams::MidiOutStreamParser::EventKind::Sysex) {
+            pulseparams::parseProgramDumpSysex(ev.sysexData, ev.sysexLen, ccState_);
+            pulseparams::parseGlobalDumpSysex(ev.sysexData, ev.sysexLen, globals_);
+            {
                 std::lock_guard<std::mutex> sl(sysexMutex_);
-                lastSysexDump_ = sysexAccum_;
+                lastSysexDump_.assign(ev.sysexData, ev.sysexData + ev.sysexLen);
+            }
+            if (forwardMidiOut && ev.sysexLen > 0) {
+                midiMessages.addEvent(juce::MidiMessage(ev.sysexData, int(ev.sysexLen)), 0);
             }
             continue;
         }
-        if (outByte >= 0xF8) {
-            continue;
-        }
-        if (outByte >= 0x80) {
-            txRunningStatus_ = outByte;
-            txDataCount_ = 0;
-            continue;
-        }
-        const int need = expectedChannelDataLen(txRunningStatus_);
-        if (need > 0) {
-            txDataBytes_[txDataCount_++] = outByte;
-            if (txDataCount_ >= need) {
-                if ((txRunningStatus_ & 0xF0) == 0xB0 && need == 2) {
-                    const uint8_t cc = txDataBytes_[0] & 0x7F;
-                    const uint8_t val = txDataBytes_[1] & 0x7F;
-                    const int idx = pulseparams::indexForCc(cc);
-                    if (idx >= 0) {
-                        const auto& s = pulseparams::allParams()[size_t(idx)];
-                        ccState_[cc] = static_cast<uint8_t>(pulseparams::clampParam(s, int(val)));
-                    }
-                }
-                txDataCount_ = 0;
+        if (ev.kind == pulseparams::MidiOutStreamParser::EventKind::Realtime) {
+            if (forwardMidiOut) {
+                midiMessages.addEvent(juce::MidiMessage(ev.shortBytes[0]), 0);
             }
+            continue;
         }
-    }
-
-    if (!outStream.empty() && suppressSyncMidiOutSamples_ <= 0) {
-        size_t pos = 0;
-        while (pos < outStream.size()) {
-            const uint8_t b = outStream[pos];
-            if (b == 0xF0) {
-                size_t end = pos + 1;
-                while (end < outStream.size() && outStream[end] != 0xF7) ++end;
-                if (end < outStream.size()) {
-                    midiMessages.addEvent(juce::MidiMessage(outStream.data() + pos, int(end - pos + 1)), 0);
-                    pos = end + 1;
-                } else {
-                    break;
+        if (ev.kind == pulseparams::MidiOutStreamParser::EventKind::ChannelMsg) {
+            if ((ev.shortBytes[0] & 0xF0) == 0xB0 && ev.shortLen == 3) {
+                const uint8_t cc = ev.shortBytes[1] & 0x7F;
+                const uint8_t val = ev.shortBytes[2] & 0x7F;
+                const int idx = pulseparams::indexForCc(cc);
+                if (idx >= 0) {
+                    const auto& s = pulseparams::allParams()[size_t(idx)];
+                    ccState_[cc] = static_cast<uint8_t>(pulseparams::clampParam(s, int(val)));
                 }
-            } else if (b >= 0xF8) {
-                midiMessages.addEvent(juce::MidiMessage(b), 0);
-                ++pos;
-            } else if ((b & 0xF0) == 0xC0 || (b & 0xF0) == 0xD0) {
-                if (pos + 1 < outStream.size()) {
-                    midiMessages.addEvent(juce::MidiMessage(b, outStream[pos + 1]), 0);
+            }
+            if (forwardMidiOut) {
+                if (ev.shortLen == 2) {
+                    midiMessages.addEvent(juce::MidiMessage(ev.shortBytes[0], ev.shortBytes[1]), 0);
+                } else if (ev.shortLen == 3) {
+                    midiMessages.addEvent(juce::MidiMessage(ev.shortBytes[0], ev.shortBytes[1], ev.shortBytes[2]), 0);
                 }
-                pos += 2;
-            } else if (b >= 0x80 && b < 0xF0) {
-                if (pos + 2 < outStream.size()) {
-                    midiMessages.addEvent(juce::MidiMessage(b, outStream[pos + 1], outStream[pos + 2]), 0);
-                }
-                pos += 3;
-            } else {
-                ++pos;
             }
         }
     }
 
-    // 7. Sync live hardware RAM mirror and detect program changes for full 68-param CC refresh
+    // 7. Mirror only changed hardware RAM bytes (prevents stale pre-MIDI-arrival RAM from clobbering
+    //    live Full Editor drags) and trigger full 68-param CC refresh on program changes
     if (board_.isRomLoaded()) {
         const auto st = board_.getState();
         if (st.bootComplete) {
-            pulseparams::syncKnownRamToCc(st.patchRam, ccState_);
+            if (!hasLastPatchRam_) {
+                pulseparams::syncKnownRamToCc(st.patchRam, ccState_);
+                hasLastPatchRam_ = true;
+            } else if (!pendingStateReplay_) {
+                pulseparams::syncChangedRamToCc(st.patchRam, lastPatchRam_, ccState_);
+            }
+            lastPatchRam_ = st.patchRam;
             if (int(st.program) != lastSyncedProgram_) {
                 lastSyncedProgram_ = int(st.program);
-                pendingSyncDelaySamples_ = int(sampleRate_ * 0.06);
+                if (!pendingStateReplay_) {
+                    pendingSyncDelaySamples_ = int(sampleRate_ * 0.06);
+                }
             }
         }
     }
@@ -728,6 +768,13 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 void OpenAmPulseProcessor::publishSnapshot() {
     UiSnapshot s;
     s.hw = board_.getState();
+    if (!board_.isRomLoaded()) {
+        s.hw.activeRow = virtualActiveRow_;
+        s.hw.shiftPage2 = virtualShiftPage2_;
+        s.hw.rowLeds[virtualActiveRow_] = true;
+        s.hw.program = virtualProgram_;
+        s.hw.patchRam[0x4E] = virtualModSlot_;
+    }
     engine_.copyScope(s.scopeL.data(), s.scopeR.data());
     s.peakL = engine_.peakLevelL();
     s.peakR = engine_.peakLevelR();
@@ -768,17 +815,20 @@ const juce::String OpenAmPulseProcessor::getProgramName(int index) {
 
 void OpenAmPulseProcessor::getStateInformation(juce::MemoryBlock& destData) {
     std::lock_guard<std::mutex> lock(hwMutex_);
+    syncDirtyApvtsToMirror();
     auto state = apvts_.copyState();
     uint8_t nvram[pulse::PulseBoard::kNvramSize];
     board_.saveNvram(nvram);
     state.setProperty("nvram", juce::MemoryBlock(nvram, sizeof(nvram)).toBase64Encoding(), nullptr);
     state.setProperty("ccState", juce::MemoryBlock(ccState_.data(), ccState_.size()).toBase64Encoding(), nullptr);
+    state.setProperty("glbStartupProg", int(globals_.startupProgram), nullptr);
     state.setProperty("glbTune", int(globals_.masterTune), nullptr);
     state.setProperty("glbCtrlX", int(globals_.controlX), nullptr);
     state.setProperty("glbMidiCh", int(globals_.midiChannel), nullptr);
     state.setProperty("glbDevId", int(globals_.deviceId), nullptr);
     state.setProperty("usePulsePlus", usingPulsePlus_, nullptr);
-    state.setProperty("program", int(board_.getState().program), nullptr);
+    const int curProg = board_.isRomLoaded() ? int(board_.getState().program) : int(virtualProgram_);
+    state.setProperty("program", curProg, nullptr);
     state.setProperty("editorExpanded", editorExpanded_.load(), nullptr);
     if (auto xml = state.createXml()) {
         copyXmlToBinary(*xml, destData);
@@ -798,25 +848,7 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
 
     editorExpanded_.store(bool(tree.getProperty("editorExpanded", true)));
 
-    const juce::String ccB64 = tree.getProperty("ccState", "").toString();
-    if (ccB64.isNotEmpty()) {
-        juce::MemoryBlock mb;
-        if (mb.fromBase64Encoding(ccB64) && mb.getSize() == ccState_.size()) {
-            std::memcpy(ccState_.data(), mb.getData(), ccState_.size());
-        }
-    }
-    globals_.masterTune  = static_cast<uint8_t>(std::clamp<int>(tree.getProperty("glbTune", 64), 54, 74));
-    globals_.controlX    = static_cast<uint8_t>(std::clamp<int>(tree.getProperty("glbCtrlX", 4), 0, 127));
-    globals_.midiChannel = static_cast<uint8_t>(std::clamp<int>(tree.getProperty("glbMidiCh", 0), 0, 33));
-    globals_.deviceId    = static_cast<uint8_t>(std::clamp<int>(tree.getProperty("glbDevId", 0), 0, 126));
-
-    // Re-align DAW automation tracker so restored APVTS state does not trigger redundant bursts
-    for (auto& ap : autoParams_) {
-        if (!ap.raw) continue;
-        const auto& s = pulseparams::spec(ap.paramId);
-        ap.lastSent = pulseparams::clampParam(s, int(std::lround(ap.raw->load())));
-    }
-
+    // 1. Restore NVRAM and boot ROM FIRST so bootSelectedRom() cannot overwrite restored ccState_/globals_
     const juce::String nvB64 = tree.getProperty("nvram", "").toString();
     if (nvB64.isNotEmpty()) {
         juce::MemoryBlock mb;
@@ -826,12 +858,67 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
             bootSelectedRom(true);
         }
     }
+
+    // 2. Seed mirror from APVTS first (ensures v1.1.0 states without ccState restore all saved APVTS values)
+    pulseparams::initDefaultCcState(ccState_);
+    globals_ = pulseparams::GlobalState{};
+    for (auto& ap : autoParams_) {
+        if (!ap.raw) continue;
+        const auto& s = pulseparams::spec(ap.paramId);
+        const int cur = pulseparams::clampParam(s, int(std::lround(ap.raw->load())));
+        ap.lastSent = cur;
+        if (s.cc == pulseparams::kNoCc) {
+            pulseparams::writeGlobalParam(globals_, ap.paramId, cur);
+            continue;
+        }
+        ccState_[s.cc] = static_cast<uint8_t>(cur);
+    }
+
+    // 3. Overlay exact v1.2+ ccState and global SysEx properties when present
+    const juce::String ccB64 = tree.getProperty("ccState", "").toString();
+    const bool hasCcBlob = ccB64.isNotEmpty();
+    if (hasCcBlob) {
+        juce::MemoryBlock mb;
+        if (mb.fromBase64Encoding(ccB64) && mb.getSize() == ccState_.size()) {
+            std::memcpy(ccState_.data(), mb.getData(), ccState_.size());
+            pulseparams::clampAllKnownCcs(ccState_);
+        }
+    }
+    if (tree.hasProperty("glbStartupProg")) {
+        globals_.startupProgram = static_cast<uint8_t>(std::clamp<int>(tree.getProperty("glbStartupProg", 40), 0, 99));
+    }
+    if (tree.hasProperty("glbTune")) {
+        globals_.masterTune = static_cast<uint8_t>(std::clamp<int>(tree.getProperty("glbTune", 64), 54, 74));
+    }
+    if (tree.hasProperty("glbCtrlX")) {
+        globals_.controlX = static_cast<uint8_t>(std::clamp<int>(tree.getProperty("glbCtrlX", 4), 0, 127));
+    }
+    if (tree.hasProperty("glbMidiCh")) {
+        globals_.midiChannel = static_cast<uint8_t>(std::clamp<int>(tree.getProperty("glbMidiCh", 0), 0, 33));
+    }
+    if (tree.hasProperty("glbDevId")) {
+        globals_.deviceId = static_cast<uint8_t>(std::clamp<int>(tree.getProperty("glbDevId", 0), 0, 126));
+    }
+
+    // 4. Restore program and schedule edit-buffer replay onto live hardware so unsaved tweaks survive reload
     const int prog = tree.getProperty("program", -1);
     if (prog >= 0 && prog < 100) {
-        const uint8_t ch = pulseparams::activeChannelZeroBased(globals_.midiChannel);
-        const uint8_t pc[2] = { static_cast<uint8_t>(0xC0 | ch), uint8_t(prog) };
-        board_.queueMidiMessage(pc, 2);
+        virtualProgram_ = uint8_t(prog);
+        if (board_.isRomLoaded()) {
+            const uint8_t ch = pulseparams::activeChannelZeroBased(globals_.midiChannel);
+            const uint8_t pc[2] = { static_cast<uint8_t>(0xC0 | ch), uint8_t(prog) };
+            board_.queueMidiMessage(pc, 2);
+            lastSyncedProgram_ = prog;
+            pendingSyncDelaySamples_ = 0;
+            pendingStateReplay_ = true;
+            pendingReplayDelaySamples_ = int(sampleRate_ * 0.08);
+        }
+    } else if (board_.isRomLoaded() && hasCcBlob) {
+        pendingSyncDelaySamples_ = 0;
+        pendingStateReplay_ = true;
+        pendingReplayDelaySamples_ = int(sampleRate_ * 0.05);
     }
+
     publishSnapshot();
 }
 

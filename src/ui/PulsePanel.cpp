@@ -37,92 +37,67 @@ namespace pal {
     constexpr uint32_t kHairlineLit   = 0xFF4B5B73;
 }
 
-enum class ValFmt : uint8_t {
-    Unipolar127,
-    Bipolar64,
-    Tune32,
-    Semi48,
-    Osc1Shape,
-    Osc2Shape,
-    Osc3Shape,
-    OnOff,
-    Lfo1Wave,
-    EnvTrig,
-    GlideMode,
-    ModUnit,
-    ModSrc,
-    ModDest,
-    ArpMode,
-    ArpActive,
-    ArpRange,
-    ArpTempo
-};
-
 struct MatrixCellMeta {
     const char* p1Short;
     const char* p2Short;
     const char* p1Silk;
     const char* p2Silk;
-    uint8_t p1Ram;
-    uint8_t p2Ram;
-    ValFmt p1Fmt;
-    ValFmt p2Fmt;
 };
 
 static constexpr MatrixCellMeta kMatrix[6][6] = {
     // Row 0: OSC1 / OSC2 / OSC3
     {
-        { "O1 SEMI",  "O1 TUNE",  "Semitone", "Tune",     0x00, 0x01, ValFmt::Semi48,      ValFmt::Tune32 },
-        { "O1 SHAPE", "O1 PW",    "Shape",    "PW",       0x02, 0x03, ValFmt::Osc1Shape,   ValFmt::Unipolar127 },
-        { "O2 SEMI",  "O2 TUNE",  "Semitone", "Tune",     0x04, 0x05, ValFmt::Semi48,      ValFmt::Tune32 },
-        { "O2 SHAPE", "O2 PW",    "Shape",    "PW",       0x06, 0x07, ValFmt::Osc2Shape,   ValFmt::Unipolar127 },
-        { "O3 SEMI",  "O3 TUNE",  "Semitone", "Tune",     0x0A, 0x0B, ValFmt::Semi48,      ValFmt::Tune32 },
-        { "O3 SHAPE", "O3 SHAPE", "Shape",    nullptr,    0x0C, 0x0C, ValFmt::Osc3Shape,   ValFmt::Osc3Shape }
+        { "O1 SEMI",  "O1 TUNE",  "Semitone", "Tune" },
+        { "O1 SHAPE", "O1 PW",    "Shape",    "PW" },
+        { "O2 SEMI",  "O2 TUNE",  "Semitone", "Tune" },
+        { "O2 SHAPE", "O2 PW",    "Shape",    "PW" },
+        { "O3 SEMI",  "O3 TUNE",  "Semitone", "Tune" },
+        { "O3 SHAPE", "O3 SHAPE", "Shape",    nullptr }
     },
     // Row 1: LFO / SYNC / MIX
     {
-        { "LFO1 SPD", "LFO1 SHP", "LFO1 Speed", "Shape",    0x11, 0x12, ValFmt::Unipolar127, ValFmt::Lfo1Wave },
-        { "LFO2 SPD", "LFO2 DLY", "LFO2 Speed", "Delay",    0x13, 0x14, ValFmt::Unipolar127, ValFmt::Unipolar127 },
-        { "O2 SYNC",  "O2 KEY",   "Sync",       "Keytrack", 0x08, 0x09, ValFmt::OnOff,       ValFmt::OnOff },
-        { "OSC 1",    "OSC 1",    "Osc 1",      nullptr,    0x0D, 0x0D, ValFmt::Unipolar127, ValFmt::Unipolar127 },
-        { "OSC 2",    "EXT IN",   "Osc 2",      "External", 0x0E, 0x0E, ValFmt::Unipolar127, ValFmt::Unipolar127 },
-        { "OSC 3",    "NOISE",    "Osc 3",      "Noise",    0x0F, 0x10, ValFmt::Unipolar127, ValFmt::Unipolar127 }
+        { "LFO1 SPD", "LFO1 SHP", "LFO1 Speed", "Shape" },
+        { "LFO2 SPD", "LFO2 DLY", "LFO2 Speed", "Delay" },
+        { "O2 SYNC",  "O2 KEY",   "Sync",       "Keytrack" },
+        { "OSC 1",    "OSC 1",    "Osc 1",      nullptr },
+        { "OSC 2",    "EXT IN",   "Osc 2",      "External" },
+        { "OSC 3",    "NOISE",    "Osc 3",      "Noise" }
     },
     // Row 2: ENV1 / ENV2
     {
-        { "E1 ATK",   "E2 ATK",   "Attack",   nullptr, 0x15, 0x1B, ValFmt::Unipolar127, ValFmt::Unipolar127 },
-        { "E1 DEC",   "E2 DEC",   "Decay",    nullptr, 0x16, 0x1C, ValFmt::Unipolar127, ValFmt::Unipolar127 },
-        { "E1 SUS",   "E2 SUS",   "Sustain",  nullptr, 0x17, 0x1D, ValFmt::Unipolar127, ValFmt::Unipolar127 },
-        { "E1 REL",   "E2 REL",   "Release",  nullptr, 0x18, 0x1E, ValFmt::Unipolar127, ValFmt::Unipolar127 },
-        { "E1 KEY",   "E2 KEY",   "Keytrack", nullptr, 0x19, 0x1F, ValFmt::Bipolar64,   ValFmt::Bipolar64 },
-        { "E1 TRG",   "E2 TRG",   "Trigger",  nullptr, 0x1A, 0x20, ValFmt::EnvTrig,     ValFmt::EnvTrig }
+        { "E1 ATK",   "E2 ATK",   "Attack",   nullptr },
+        { "E1 DEC",   "E2 DEC",   "Decay",    nullptr },
+        { "E1 SUS",   "E2 SUS",   "Sustain",  nullptr },
+        { "E1 REL",   "E2 REL",   "Release",  nullptr },
+        { "E1 KEY",   "E2 KEY",   "Keytrack", nullptr },
+        { "E1 TRG",   "E2 TRG",   "Trigger",  nullptr }
     },
     // Row 3: PITCH / PORTA / MOD
     {
-        { "P MOD",    "P SRC",    "Pitch Mod",   "Source", 0x21, 0x22, ValFmt::Bipolar64,   ValFmt::ModSrc },
-        { "PORTA",    "P MODE",   "Portamento",  "Mode",   0x24, 0x25, ValFmt::Unipolar127, ValFmt::GlideMode },
-        { "MOD UNIT", "MOD UNIT", "Select",      nullptr,  0x4E, 0x4E, ValFmt::ModUnit,     ValFmt::ModUnit },
-        { "MOD SRC",  "MOD SRC",  "Source",      nullptr,  0x27, 0x27, ValFmt::ModSrc,      ValFmt::ModSrc },
-        { "MOD AMT",  "MOD AMT",  "Amount",      nullptr,  0x29, 0x29, ValFmt::Bipolar64,   ValFmt::Bipolar64 },
-        { "MOD DEST", "MOD DEST", "Destination", nullptr,  0x2A, 0x2A, ValFmt::ModDest,     ValFmt::ModDest }
+        { "P MOD",    "P SRC",    "Pitch Mod",   "Source" },
+        { "PORTA",    "P MODE",   "Portamento",  "Mode" },
+        { "MOD UNIT", "MOD UNIT", "Select",      nullptr },
+        { "MOD SRC",  "MOD SRC",  "Source",      nullptr },
+        { "MOD AMT",  "MOD AMT",  "Amount",      nullptr },
+        { "MOD DEST", "MOD DEST", "Destination", nullptr }
     },
     // Row 4: ARP / PITCHBEND / GLB
     {
-        { "ARP ACT",  "ARP RNG",  "Active",          "Range", 0x3B, 0x3C, ValFmt::ArpActive,   ValFmt::ArpRange },
-        { "ARP TMP",  "ARP CLK",  "Tempo",           "Clock", 0x3E, 0x3D, ValFmt::ArpTempo,    ValFmt::Unipolar127 },
-        { "ARP MODE", "ARP MODE", "Mode",            nullptr, 0x3F, 0x3F, ValFmt::ArpMode,     ValFmt::ArpMode },
-        { "PB SCALE", "PB SCALE", "Pitchbend Scale", nullptr, 0x26, 0x26, ValFmt::Unipolar127, ValFmt::Unipolar127 },
-        { "GLB SEL",  "GLB SEL",  "Select",          nullptr, 0xFF, 0xFF, ValFmt::Unipolar127, ValFmt::Unipolar127 },
-        { "GLB VAL",  "GLB VAL",  "Value",           nullptr, 0xFF, 0xFF, ValFmt::Unipolar127, ValFmt::Unipolar127 }
+        { "ARP ACT",  "ARP RNG",  "Active",          "Range" },
+        { "ARP TMP",  "ARP CLK",  "Tempo",           "Clock" },
+        { "ARP MODE", "ARP MODE", "Mode",            nullptr },
+        { "PBEND",    "PBEND",    "Pitchbend Scale", nullptr },
+        { "GLB SEL",  "GLB SEL",  "Select",          nullptr },
+        { "GLB VAL",  "GLB VAL",  "Value",           nullptr }
     },
     // Row 5: VCF / VCA
     {
-        { "CUTOFF",   "KEYTRK",   "Cutoff",     "Keytrack",  0x40, 0x41, ValFmt::Unipolar127, ValFmt::Bipolar64 },
-        { "ENV1",     "VELO",     "Env1 Sens",  "Velo Sens", 0x42, 0x43, ValFmt::Bipolar64,   ValFmt::Bipolar64 },
-        { "CUT MOD",  "MOD SRC",  "Cutoff Mod", "Source",    0x44, 0x45, ValFmt::Bipolar64,   ValFmt::ModSrc },
-        { "RESO",     "RESO",     "Resonance",  nullptr,     0x47, 0x47, ValFmt::Unipolar127, ValFmt::Unipolar127 },
-        { "VOLUME",   "AMP VEL",  "Volume",     "Velo Sens", 0x48, 0x49, ValFmt::Unipolar127, ValFmt::Bipolar64 },
-        { "PAN",      "PAN",      "Panning",    nullptr,     0x4A, 0x4A, ValFmt::Bipolar64,   ValFmt::Bipolar64 }
+        { "CUTOFF",   "KEYTRK",   "Cutoff",     "Keytrack" },
+        { "ENV1",     "VELO",     "Env1 Sens",  "Velo Sens" },
+        { "CUT MOD",  "MOD SRC",  "Cutoff Mod", "Source" },
+        { "RESO",     "RESO",     "Resonance",  nullptr },
+        { "VOLUME",   "AMP VEL",  "Volume",     "Velo Sens" },
+        { "PAN",      "PAN",      "Panning",    nullptr }
     }
 };
 
@@ -170,23 +145,9 @@ static constexpr const char* kModDestsRight[7] = {
     "15 Mod1 Amount"
 };
 
-static constexpr const char* kModSrcShort[16] = {
-    "OFF", "LFO1", "L1*MW", "L1*AT", "LFO2", "L2*E2", "ENV1", "ENV2",
-    "VELO", "KEY", "PFOL", "BEND", "MODW", "AFTT", "BRTH", "CTLX"
-};
-
-static constexpr const char* kModDestShort[16] = {
-    "PITCH", "O1 P", "O2 P", "O3 P", "PW 1", "PW 2", "O1 LV", "O2 LV",
-    "O3 LV", "NOISE", "CUT", "RESO", "VOL", "PAN", "L1 SP", "M1 AM"
-};
-
 bool isBlackKey(int note) {
     const int n = note % 12;
     return n == 1 || n == 3 || n == 6 || n == 8 || n == 10;
-}
-
-bool isBipolarFmt(ValFmt f) {
-    return f == ValFmt::Bipolar64 || f == ValFmt::Tune32 || f == ValFmt::Semi48;
 }
 
 // Draws a crisp horizontal Waldorf silkscreen dual-page label ("Page1 / Page2")
@@ -351,6 +312,12 @@ void PulsePanel::buildNextelTexture() {
 
 void PulsePanel::refreshSnapshot() {
     snap_ = proc_.getUiSnapshot();
+    const bool procExpanded = proc_.isEditorExpanded();
+    if (procExpanded != editorExpanded_) {
+        setEditorExpanded(procExpanded);
+        if (onEditorExpandedChanged) onEditorExpandedChanged(procExpanded);
+        return;
+    }
     repaint();
 }
 
@@ -463,74 +430,39 @@ bool PulsePanel::cellHasPage2(int row, int col) const {
     const auto& m = kMatrix[row][col];
     if (row == 1 && col == 4) return snap_.usingPulsePlus;
     if (row == 2) return true; // ENV1 / ENV2
-    return m.p2Silk != nullptr || m.p1Ram != m.p2Ram;
+    return m.p2Silk != nullptr;
 }
 
-int PulsePanel::getLiveParamVal(int row, int col, bool page2) const {
-    if (row == 1 && col == 4 && page2 && snap_.usingPulsePlus) {
-        return int(snap_.ccValues[49]);
-    }
-    if (row == 3 && col >= 3 && col <= 5) {
-        const int slot = int(snap_.hw.patchRam[0x4E]) & 3;
-        return int(snap_.ccValues[size_t(108 + slot * 3 + (col - 3))]);
-    }
-    const auto& m = kMatrix[row][col];
-    const uint8_t off = page2 ? m.p2Ram : m.p1Ram;
-    if (off < snap_.hw.patchRam.size()) {
-        return int(snap_.hw.patchRam[off]);
-    }
-    return int(snap_.pots[size_t(col)] >> 1);
-}
+PulsePanel::UpperKnobInfo PulsePanel::getUpperKnobInfo(int row, int col, bool page2) const {
+    UpperKnobInfo info;
+    const int r = std::clamp(row, 0, 5);
+    const int c = std::clamp(col, 0, 5);
+    const auto& meta = kMatrix[r][c];
+    const bool hideExt = (r == 1 && c == 4 && page2 && !snap_.usingPulsePlus);
+    info.label = (page2 && !hideExt) ? meta.p2Short : meta.p1Short;
 
-juce::String PulsePanel::formatParamValue(int row, int col, bool page2, int v) const {
-    const auto& m = kMatrix[row][col];
-    const ValFmt fmt = page2 ? m.p2Fmt : m.p1Fmt;
-    switch (fmt) {
-        case ValFmt::Unipolar127: return juce::String(v);
-        case ValFmt::Bipolar64: {
-            const int s = v - 64;
-            return s > 0 ? ("+" + juce::String(s)) : juce::String(s);
-        }
-        case ValFmt::Tune32: {
-            const int s = (std::clamp(v, 0, 127) >> 1) - 32;
-            return s > 0 ? ("+" + juce::String(s)) : juce::String(s);
-        }
-        case ValFmt::Semi48: {
-            const int s = v - 64;
-            return (s > 0 ? "+" : "") + juce::String(s);
-        }
-        case ValFmt::Osc1Shape: {
-            static constexpr const char* kS[3] = { "PLS", "SAW", "TRI" };
-            return kS[std::clamp(v, 0, 2)];
-        }
-        case ValFmt::Osc2Shape: {
-            static constexpr const char* kS[4] = { "PLS", "SAW", "TRI", "CRS" };
-            return kS[v & 3];
-        }
-        case ValFmt::Osc3Shape: {
-            static constexpr const char* kS[3] = { "PLS", "SAW", "TRI" };
-            return kS[std::clamp(v, 0, 2)];
-        }
-        case ValFmt::OnOff: return v != 0 ? "ON" : "OFF";
-        case ValFmt::Lfo1Wave:
-            return pulseparams::kLfo1ShapeShort[std::clamp(v, 0, 7)];
-        case ValFmt::EnvTrig:
-            return pulseparams::kEnvTrigShort[v & 3];
-        case ValFmt::GlideMode:
-            return v != 0 ? "LEG" : "NORM";
-        case ValFmt::ModUnit: return "M" + juce::String((v & 3) + 1);
-        case ValFmt::ModSrc:  return kModSrcShort[v & 15];
-        case ValFmt::ModDest: return kModDestShort[v & 15];
-        case ValFmt::ArpActive: {
-            static constexpr const char* kA[3] = { "OFF", "ON", "HLD" };
-            return kA[std::clamp(v, 0, 2)];
-        }
-        case ValFmt::ArpMode:
-            return pulseparams::kArpModeShort[std::clamp(v, 0, 6)];
-        case ValFmt::ArpRange: return juce::String(std::clamp(v + 1, 1, 10)) + "O";
-        case ValFmt::ArpTempo: return v == 0 ? "EXT" : juce::String(48 + (v - 1) * 2);
+    const int modSlot = int(snap_.hw.patchRam[0x4E]) & 3;
+    info.paramId = pulseparams::matrixCellParam(r, c, page2, snap_.usingPulsePlus, modSlot);
+    if (info.paramId != pulseparams::ParamId::Count) {
+        const auto& s = pulseparams::spec(info.paramId);
+        info.rawVal = snap_.getParamValue(info.paramId);
+        info.norm01 = pulseparams::paramToNorm(s, info.rawVal);
+        info.bipolar = s.bipolar;
+        info.valueStr = pulseparams::formatValue(s, info.rawVal);
+        return info;
     }
-    return juce::String(v);
+
+    if (r == 3 && c == 2) {
+        info.rawVal = modSlot;
+        info.norm01 = float(modSlot) / 3.0f;
+        info.valueStr = "M" + juce::String(modSlot + 1);
+        return info;
+    }
+
+    info.rawVal = int(snap_.pots[size_t(c)] >> 1);
+    info.norm01 = float(snap_.pots[size_t(c)]) / 255.0f;
+    info.valueStr = juce::String(info.rawVal);
+    return info;
 }
 
 // --- Chassis, Rack Ears, and Lower Keyboard Cheeks ---
@@ -1546,36 +1478,13 @@ void PulsePanel::drawKnobsStrip(juce::Graphics& g) const {
     const bool page2 = snap_.hw.shiftPage2;
 
     for (int col = 0; col < 6; ++col) {
-        const auto& meta = kMatrix[actRow][col];
-        const char* lbl = page2 ? meta.p2Short : meta.p1Short;
-        const ValFmt fmt = page2 ? meta.p2Fmt : meta.p1Fmt;
-        const int rawVal = getLiveParamVal(actRow, col, page2);
-
-        float norm01 = float(rawVal) / 127.0f;
-        switch (fmt) {
-            case ValFmt::Osc1Shape:
-            case ValFmt::Osc3Shape: norm01 = float(std::clamp(rawVal, 0, 2)) / 2.0f; break;
-            case ValFmt::Osc2Shape:
-            case ValFmt::EnvTrig:   norm01 = float(std::clamp(rawVal, 0, 3)) / 3.0f; break;
-            case ValFmt::OnOff:
-            case ValFmt::GlideMode: norm01 = (rawVal != 0) ? 1.0f : 0.0f; break;
-            case ValFmt::Lfo1Wave:  norm01 = float(std::clamp(rawVal, 0, 7)) / 7.0f; break;
-            case ValFmt::ArpActive: norm01 = float(std::clamp(rawVal, 0, 2)) / 2.0f; break;
-            case ValFmt::ModUnit:   norm01 = float(rawVal & 3) / 3.0f; break;
-            case ValFmt::ArpMode:   norm01 = float(std::clamp(rawVal, 0, 6)) / 6.0f; break;
-            case ValFmt::ArpRange:  norm01 = float(std::clamp(rawVal, 0, 9)) / 9.0f; break;
-            case ValFmt::ModSrc:
-            case ValFmt::ModDest:   norm01 = float(std::clamp(rawVal, 0, 15)) / 15.0f; break;
-            default:
-                if (meta.p1Ram == 0xFF) norm01 = float(snap_.pots[size_t(col)]) / 255.0f;
-                break;
-        }
-        if (dragPotIdx_ == col) {
+        const auto info = getUpperKnobInfo(actRow, col, page2);
+        float norm01 = info.norm01;
+        if (dragPotIdx_ == col && snap_.hw.romLoaded) {
             norm01 = float(snap_.pots[size_t(col)]) / 255.0f;
         }
-
-        drawWaldorfKnob(g, getPotRect(col), norm01, lbl, formatParamValue(actRow, col, page2, rawVal),
-                        col == 0, isBipolarFmt(fmt), hoverPot_ == col, dragPotIdx_ == col, page2);
+        drawWaldorfKnob(g, getPotRect(col), norm01, info.label, info.valueStr,
+                        col == 0, info.bipolar, hoverPot_ == col, dragPotIdx_ == col, page2);
     }
 }
 
@@ -2225,6 +2134,18 @@ void PulsePanel::openSysexSaveChooser() {
 
 void PulsePanel::mouseMove(const juce::MouseEvent& e) {
     const auto lp = toLogical(e.position);
+    const int prevTop = hoverTopBtn_;
+    const int prevFw = hoverFwPill_;
+    const int prevStep = hoverPatchStep_;
+    const bool prevEdTog = hoverEditorToggle_;
+    const int prevHw = hoverHwBtn_;
+    const int prevPot = hoverPot_;
+    const int prevMR = hoverMatrixRow_;
+    const int prevMC = hoverMatrixCol_;
+    const int prevSlot = hoverEditorSlot_;
+    const bool prevDisp = hoverDisplay_;
+    const bool prevBanner = hoverPatchBanner_;
+
     hoverTopBtn_ = -1;
     hoverFwPill_ = -1;
     hoverPatchStep_ = -1;
@@ -2253,6 +2174,14 @@ void PulsePanel::mouseMove(const juce::MouseEvent& e) {
             }
         }
     }
+
+    const bool changed = (hoverTopBtn_ != prevTop) || (hoverFwPill_ != prevFw)
+        || (hoverPatchStep_ != prevStep) || (hoverEditorToggle_ != prevEdTog)
+        || (hoverHwBtn_ != prevHw) || (hoverPot_ != prevPot)
+        || (hoverMatrixRow_ != prevMR) || (hoverMatrixCol_ != prevMC)
+        || (hoverEditorSlot_ != prevSlot) || (hoverDisplay_ != prevDisp)
+        || (hoverPatchBanner_ != prevBanner);
+    if (changed) repaint();
 }
 
 void PulsePanel::mouseExit(const juce::MouseEvent&) {
@@ -2267,6 +2196,7 @@ void PulsePanel::mouseExit(const juce::MouseEvent&) {
     hoverEditorSlot_ = -1;
     hoverDisplay_ = false;
     hoverPatchBanner_ = false;
+    repaint();
 }
 
 void PulsePanel::mouseDown(const juce::MouseEvent& e) {
@@ -2274,6 +2204,7 @@ void PulsePanel::mouseDown(const juce::MouseEvent& e) {
     const auto lp = toLogical(e.position);
 
     if (getEditorToggleRect().contains(lp)) {
+        if (e.mods.isPopupMenu()) return;
         const bool next = !editorExpanded_;
         setEditorExpanded(next);
         if (onEditorExpandedChanged) onEditorExpandedChanged(next);
@@ -2392,8 +2323,8 @@ void PulsePanel::mouseDown(const juce::MouseEvent& e) {
         if (getPotRect(col).contains(lp)) {
             dragPotIdx_ = col;
             dragStartY_ = lp.y;
-            const int raw = getLiveParamVal(actRow, col, page2);
-            dragStartVal_ = float(std::clamp(raw * 2, 0, 255));
+            const auto info = getUpperKnobInfo(actRow, col, page2);
+            dragStartVal_ = info.norm01 * 255.0f;
             return;
         }
     }
@@ -2427,6 +2358,7 @@ void PulsePanel::mouseDoubleClick(const juce::MouseEvent& e) {
             const auto& slot = editorDeck_.controlSlots()[size_t(slotIdx)];
             const auto& s = pulseparams::spec(slot.id);
             if (s.kind == pulseparams::ControlKind::Knob || s.kind == pulseparams::ControlKind::RedKnob) {
+                dragEditorSlot_ = -1;
                 applyEditorParam(s.id, s.defaultVal);
             }
         }
@@ -2434,11 +2366,22 @@ void PulsePanel::mouseDoubleClick(const juce::MouseEvent& e) {
     }
 
     if (getMasterKnobRect().expanded(5.0f).contains(lp)) {
+        dragMaster_ = false;
         proc_.uiSetMasterGain(0.90f);
         return;
     }
+    const int actRow = std::clamp<int>(snap_.hw.activeRow, 0, 5);
+    const bool page2 = snap_.hw.shiftPage2;
     for (int col = 0; col < 6; ++col) {
         if (getPotRect(col).contains(lp)) {
+            dragPotIdx_ = -1;
+            if (!snap_.hw.romLoaded) {
+                const auto info = getUpperKnobInfo(actRow, col, page2);
+                if (info.paramId != pulseparams::ParamId::Count) {
+                    applyEditorParam(info.paramId, pulseparams::spec(info.paramId).defaultVal);
+                    return;
+                }
+            }
             proc_.uiSetPot(uint8_t(col), 128);
             return;
         }
@@ -2466,6 +2409,14 @@ void PulsePanel::mouseDrag(const juce::MouseEvent& e) {
         const float sens = e.mods.isShiftDown() ? 0.5f : 1.55f;
         const int v = std::clamp(int(std::round(dragStartVal_ + dy * sens)), 0, 255);
         proc_.uiSetPot(uint8_t(dragPotIdx_), uint8_t(v));
+        if (!snap_.hw.romLoaded) {
+            const int actRow = std::clamp<int>(snap_.hw.activeRow, 0, 5);
+            const auto info = getUpperKnobInfo(actRow, dragPotIdx_, snap_.hw.shiftPage2);
+            if (info.paramId != pulseparams::ParamId::Count) {
+                const auto& s = pulseparams::spec(info.paramId);
+                applyEditorParam(info.paramId, pulseparams::normToParam(s, float(v) / 255.0f));
+            }
+        }
         return;
     }
     if (dragMaster_) {
@@ -2510,8 +2461,21 @@ void PulsePanel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWhee
         return;
     }
 
+    const int actRow = std::clamp<int>(snap_.hw.activeRow, 0, 5);
+    const bool page2 = snap_.hw.shiftPage2;
     for (int col = 0; col < 6; ++col) {
         if (getPotRect(col).contains(lp)) {
+            if (!snap_.hw.romLoaded) {
+                const auto info = getUpperKnobInfo(actRow, col, page2);
+                if (info.paramId != pulseparams::ParamId::Count && wheel.deltaY != 0.0f) {
+                    const auto& s = pulseparams::spec(info.paramId);
+                    const int span = s.maxVal - s.minVal;
+                    const int step = (span <= 34 || e.mods.isShiftDown()) ? 1 : 4;
+                    const int dir = (wheel.deltaY > 0.0f) ? 1 : -1;
+                    applyEditorParam(info.paramId, snap_.getParamValue(info.paramId) + dir * step);
+                    return;
+                }
+            }
             const int cur = int(snap_.pots[size_t(col)]);
             const int next = std::clamp(cur + (wheel.deltaY > 0 ? 8 : -8), 0, 255);
             proc_.uiSetPot(uint8_t(col), uint8_t(next));

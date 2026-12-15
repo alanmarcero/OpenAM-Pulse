@@ -39,17 +39,25 @@ int mapQwertyToMidiNote(int keyCode) {
     }
 }
 
-int computeInitialWidth(int logicalW, int logicalH) {
-    if (const auto* disp = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
+int computeFittedWidth(const juce::Component* comp, int logicalW, int logicalH, int preferredWidth) {
+    const auto& displays = juce::Desktop::getInstance().getDisplays();
+    const auto* disp = (comp != nullptr && comp->isShowing())
+        ? displays.getDisplayForRect(comp->getScreenBounds())
+        : displays.getPrimaryDisplay();
+    if (disp == nullptr) {
+        disp = displays.getPrimaryDisplay();
+    }
+    if (disp != nullptr) {
         const auto area = disp->userArea;
         if (area.getWidth() > 0 && area.getHeight() > 0) {
             const double maxW = std::max(800.0, double(area.getWidth()) - 64.0);
             const double maxH = std::max(540.0, double(area.getHeight()) - 72.0);
-            const double scale = std::min({ 1.0, maxW / double(logicalW), maxH / double(logicalH) });
-            return std::clamp(int(std::lround(double(logicalW) * scale)), 800, logicalW);
+            const double fitScale = std::min({ 1.0, maxW / double(logicalW), maxH / double(logicalH) });
+            const int maxFittedW = std::clamp(int(std::lround(double(logicalW) * fitScale)), 800, logicalW);
+            return std::min(preferredWidth, maxFittedW);
         }
     }
-    return logicalW;
+    return preferredWidth;
 }
 
 } // namespace
@@ -65,7 +73,7 @@ OpenAmPulseEditor::OpenAmPulseEditor(OpenAmPulseProcessor& proc)
     setResizable(true, true);
     const bool expanded = panel_.isEditorExpanded();
     const int logicalH = expanded ? pulseui::PulsePanel::kExpandedH : pulseui::PulsePanel::kCompactH;
-    const int initW = computeInitialWidth(pulseui::PulsePanel::kLogicalW, logicalH);
+    const int initW = computeFittedWidth(this, pulseui::PulsePanel::kLogicalW, logicalH, pulseui::PulsePanel::kLogicalW);
     applyAspectAndSize(expanded, initW);
     setWantsKeyboardFocus(true);
 }
@@ -83,8 +91,10 @@ void OpenAmPulseEditor::applyAspectAndSize(bool expanded, int preferredWidth) {
     const int maxW = 2160;
     const int maxH = int(std::lround(double(maxW) / ratio));
 
+    if (auto* constrainer = getConstrainer()) {
+        constrainer->setFixedAspectRatio(ratio);
+    }
     setResizeLimits(minW, minH, maxW, maxH);
-    getConstrainer()->setFixedAspectRatio(ratio);
 
     const int w = std::clamp(preferredWidth, minW, maxW);
     const int h = int(std::lround(double(w) / ratio));
@@ -94,7 +104,11 @@ void OpenAmPulseEditor::applyAspectAndSize(bool expanded, int preferredWidth) {
 void OpenAmPulseEditor::setEditorExpanded(bool expanded) {
     panel_.setEditorExpanded(expanded);
     const int curW = (getWidth() > 0) ? getWidth() : pulseui::PulsePanel::kLogicalW;
-    applyAspectAndSize(expanded, curW);
+    const int logicalH = expanded ? pulseui::PulsePanel::kExpandedH : pulseui::PulsePanel::kCompactH;
+    const int targetW = expanded
+        ? computeFittedWidth(this, pulseui::PulsePanel::kLogicalW, logicalH, curW)
+        : curW;
+    applyAspectAndSize(expanded, targetW);
 }
 
 void OpenAmPulseEditor::resized() {

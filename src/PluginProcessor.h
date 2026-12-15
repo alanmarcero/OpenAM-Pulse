@@ -126,8 +126,10 @@ private:
     bool bootSelectedRom(bool preserveNvram);
     void pushCmd(UiCmd cmd);
     void applyParamToHardware(pulseparams::ParamId id, int rawValue);
+    void replayEditBufferToHardware();
     void sendHardwareSyncRequests();
     void mirrorIncomingMidi(const uint8_t* data, size_t len);
+    void syncDirtyApvtsToMirror();
     void processUiCommands();
     void pollDawAutomation();
     void publishSnapshot();
@@ -154,10 +156,21 @@ private:
 
     // Live 68-param CC mirror + Global SysEx state (audio-thread owned under hwMutex_)
     std::array<uint8_t, 128> ccState_{};
+    std::array<uint8_t, 0x50> lastPatchRam_{};
+    bool hasLastPatchRam_ = false;
     pulseparams::GlobalState globals_{};
     int lastSyncedProgram_ = -1;
     int pendingSyncDelaySamples_ = 0;
+    int pendingReplayDelaySamples_ = 0;
+    bool pendingStateReplay_ = false;
     int suppressSyncMidiOutSamples_ = 0;
+
+    // Virtual front-panel state when no EPROM binary is loaded yet
+    uint8_t virtualActiveRow_ = 5;   // Row 5 (VCF/VCA) by default
+    bool virtualShiftPage2_ = false;
+    uint8_t virtualProgram_ = 40;    // P41 default
+    uint8_t virtualModSlot_ = 0;
+    bool virtualBtnPrev_[4]{ false, false, false, false };
 
     // DAW automation change tracking (all 72 Pulse/Pulse+ parameters)
     struct AutoParam {
@@ -184,14 +197,10 @@ private:
     float modWheelNorm_ = 0.0f;
     double sampleRate_ = 48000.0;
 
-    // Captured MIDI SysEx dump & streaming MIDI Out parser state
+    // Captured MIDI SysEx dump & stateful MIDI Out reassembler
     std::mutex sysexMutex_;
     std::vector<uint8_t> lastSysexDump_;
-    bool capturingSysex_ = false;
-    std::vector<uint8_t> sysexAccum_;
-    uint8_t txRunningStatus_ = 0;
-    uint8_t txDataBytes_[2]{ 0, 0 };
-    int txDataCount_ = 0;
+    pulseparams::MidiOutStreamParser txParser_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenAmPulseProcessor)
 };
