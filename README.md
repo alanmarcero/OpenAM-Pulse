@@ -1,100 +1,93 @@
 # OpenAM-Pulse
 
-A 1:1 hardware-level **VST3i / Standalone (.exe)** emulator of the **1995 Waldorf Pulse & Pulse+** 3-oscillator programmable monophonic analog synthesizer.
+Hardware-level emulator of the 1995 Waldorf Pulse and Pulse+ 3-oscillator programmable monophonic analog synthesizer, packaged as a VST3, AU, LV2, and Standalone instrument. It executes the original dual Motorola MC68HC11E1 Master (`IC1007`) and Slave (`IC1011`) microcontrollers in cycle-accurate lockstep at 3.000 MHz E-clock (12.000 MHz crystal) directly from a 32 KB (`27C256`) EPROM binary, including Master's power-on SCI bootstrap upload of Slave's firmware, and feeds the resulting 3.000 MHz hardware timer edges and 12-bit DAC voltages into a circuit-level model of the analog voice board and 24 dB/oct Moog-Source transistor ladder filter.
 
-Instead of approximating the synth's sound or modulation engine in high-level code, **OpenAM-Pulse** executes the original **Dual Motorola MC68HC11E1** Master (`IC1007`) and Slave (`IC1011`) microcontrollers in cycle-accurate lockstep at **3.000 MHz E-clock (12.000 MHz crystal)** directly from your original 32 KB (`27C256`) EPROM binary—including Master's genuine power-on SCI bootstrap download of Slave's RAM/EEPROM firmware—and feeds live 3.000 MHz hardware timer edges and 12-bit sample-and-hold DAC voltages into a circuit-level replication of the Waldorf Pulse analog voice board and 24 dB/octave Moog-Source transistor ladder filter.
-
-Unofficial: not made, endorsed, or supported by Waldorf Music / Waldorf Electronics GmbH.
+Unofficial preservation project: not made, endorsed, or supported by Waldorf Music / Waldorf Electronics GmbH.
 
 ![OpenAM-Pulse running Waldorf Pulse OS v2.01 on P41 Analog Bass](docs/screenshots/preview.png)
 
-## Hardware Architecture Emulated
+[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
 
-### Digital Control Board (1:1 Emulated Silicon)
-- **Dual Motorola MC68HC11E1 Microcontrollers @ 3.000 MHz E-Clock / 12.000 MHz XTAL** (`emu/Cpu68hc11.h/.cpp`, `emu/PulseBoard.h/.cpp`):
-  - Full 4-page MC68HC11 instruction set (Base, `0x18` Y-indexed, `0x1A` CPD/LDY/STY/CPY, `0xCD` CPD/CPX/LDX/STX), bit manipulation (`BSET`/`BCLR`/`BRSET`/`BRCLR`), `MUL`/`IDIV`/`FDIV`/`DAA`, dynamic `INIT` (`$103D`) RAM/register remapping, `PPROG` (`$3B`) internal 512-byte EEPROM erase/program state machine, write-1-to-clear `TFLG1`/`TFLG2`, 16-bit free-running timer (`TCNT`), 5 Output Compares (`OC1..OC5`, `TCTL1`, `OC1M`, `OC1D`, `CFORC`), 3 Input Captures (`IC1..IC3`), SPI Master/Slave, SCI UART with authentic `IDLE`-line detection, and 8-channel 8-bit ADC (`ADCTL`/`ADR1..4`).
-  - **Master MC68HC11E1 (`IC1007`, Normal Expanded Mode)**: executes the 32 KB `27C256` EPROM (`$8000..$FFFF`) with 512 B internal RAM (`$0000..$01FF`) and 512 B internal EEPROM (`$B600..$B7FF`). At power-on, Master transmits the `$FF` sync byte and three 512-byte firmware stages (`$A99B`, `$A79B`, `$A59B`) over its hardware SCI UART (`BAUD = $A2`, 11,718.75 bps) to bootload the Slave CPU, factory-initializes blank EEPROMs with all 40 user patches, runs the **523.3 Hz (`TOC2 += $1665`)** modulation engine (2× Envelopes, 2× LFOs, 4-slot Modulation Matrix, Glide/Portamento, Arpeggiator, MIDI CC/SysEx/Clock @ 31,250 bps `BAUD = $11`), scans the 6 front-panel potentiometers via ADC (`PE0..PE5`), refreshes the 12-bit S&H DAC, and drives the SPI display/LED shift registers.
-  - **Slave MC68HC11E1 (`IC1011`, Special Bootstrap Mode)**: boots from Master's SCI upload into 512 B RAM + 512 B internal EEPROM (`$B600..$B7FF`), remaps registers to `$0000..$003F`, uses RAM pseudo-vectors (`$00C4..$00FF`), exchanges 12-byte SPI packets handshaked with Master `PA0 (IC3)` via Slave `PORTC.5`, scans the 4 active-low front-panel hardware buttons (`PORTC[3:0]`), drives the 6 analog waveshaper switches (`PORTB[5:0]`), and generates cycle-exact **3.000 MHz Output Compare timer edges (`OC1..OC5` on `PA7..PA3`)** for all three oscillators—including real `CFORC` / `OC1M` Hard Sync resets!
-- **3 × 93C66 (256 × 16-bit) Microwire Serial EEPROMs** (`emu/Eeprom93C66.h`):
-  - Bit-banged live by Slave on `PORTB.7 (CS0)`, `PORTC.7 (CS1)`, `PORTC.4 (CS2)`, `PORTC.6 (SK)`, `PORTB.6 (DI)`, and `PORTA.2 (DO)` to persist all 40 user RAM patches (`P01..P40`). Saved and restored automatically inside DAW plugin state (`2,560 B` full NVRAM: Master EEPROM + Slave EEPROM + 3× 93C66).
-- **12-Bit DAC + 16-Channel Sample-and-Hold Bus (`$4000..$40FF`)**:
-  - Exact Waldorf bus-encoded 12-bit DAC decoding (`ch = addr & 0x0F`, `val12 = (data << 4) | ((addr >> 4) & 0x0F)`) driving OSC 1/2/3 & Noise levels (`$4000..$4003`), exponential ramp slope CVs (`$4004..$4006`), Pulse+ External Audio In VCA (`$4007`), Moog Ladder Cutoff (`$4008`) & Resonance (`$4009`), Stereo OTA VCA Left/Right (`$400A`/`$400B`), and Pulse+ Gate/CV Out (`$400E`/`$400F`).
-- **Live SPI 3-Digit 7-Segment Display (`LTS547AP`) & LED Shift Registers**:
-  - Every slanted mitered LED segment and Matrix/MIDI LED is rendered directly from Master's live SPI shift-register output (`PORTA = $E8 -> $70` latch).
+## Bring your own ROM
 
-### Analog Voice Board (Circuit-Level DSP)
-- **3 × Hardware-Timer-Clocked Analog Oscillators (`dsp/PulseAnalogEngine.h/.cpp`)**:
-  - Driven directly from Slave's cycle-exact 3.000 MHz `OC5/OC4` (OSC 1 + hardware `PA3 ^ PA4` PWM XOR), `OC3/OC2` (OSC 2 + hardware `PA5 ^ PA6` PWM XOR + live `OC1` Hard Sync resets), and `OC1` (OSC 3 `PA7`), with sub-sample **PolyBLEP2 / PolyBLAMP2** anti-aliasing at exact 333 ns fractional edge timestamps, subtle analog bowed-ramp curvature, OSC 2 × OSC 3 Cross-Modulation (`CrS`), and AC coupling.
-- **4-Channel Analog Mixer & Avalanche Noise**:
-  - Combines OSC 1/2/3, sample-rate-invariant analog avalanche noise, and Pulse+ External Audio Input (`$4007`) through a warm-saturating pre-filter mixer stage fed by 2-pole S&H RC de-zipper filters.
-- **24 dB/Oct Discrete Moog-Source Transistor Ladder VCF (`dsp/MoogLadderFilter.h`)**:
-  - Zero-Delay Feedback (TPT) 4-pole nonlinear transistor ladder (`CA3046` + `2N2484` differential pairs) solved with a **3-iteration Newton-Raphson implicit solver** using a closed-form sparse 4×4 Jacobian at adaptive **2× / 4× oversampling**. Features quiescent-zeroed emitter-mismatch 2nd-harmonic warmth, exact `384 DAC counts/octave` 1V/oct tracking, pitch-stable low-THD self-oscillation, and zero-crossing comparator feedback wired back to Master `IC1 (PA2)` for hardware calibration.
-- **Dual LM13700 Stereo Output VCA & Panner**:
-  - Driven live from Master's `$400A` (Left) and `$400B` (Right) equal-power stereo panner DAC channels.
-
-## Dual Firmware Support: Pulse v2.01 & Pulse+ v2.01
-
-![OpenAM-Pulse running Waldorf Pulse+ OS v2.01 in Shift Page 2 Oscillator PWM mode](docs/screenshots/pulse_plus_shift.png)
-
-- Switch seamlessly between **Waldorf Pulse OS v2.01** and **Waldorf Pulse+ OS v2.01** (adding External Audio In routing into the Moog Ladder Filter via DAW audio input!) directly from the top bar.
-- Click the 3-digit 7-segment display or patch banner to open the **100-patch browser** (40 User RAM `P01..P40`, 59 Factory ROM `P41..P99`, and `Prn` — Waldorf's built-in Random Patch Generator).
-- Click any cell in the **6×6×2 Silkscreen Matrix** to jump directly to that row and Page 1 / Page 2 (Shift), twist the 6 fluted hardware knobs (mouse drag or scroll wheel, Shift-drag for fine control, double-click to center), or press the sculpted `DOWN`, `UP`, `MODE`, and `SHIFT` hardware switches.
-- Includes real-time triggered **Dual-Trace Stereo Oscilloscope**, live **24 dB/oct Moog Ladder Filter frequency response curve**, live `E1/E2/L1/L2` modulation bars, stereo LED output meters, `.syx` SysEx import/export, DAW automation bridged via real Pulse MIDI CCs, and a playable 49-key C2–C6 mouse & QWERTY keyboard with ribbed Pitch/Mod wheels.
-
-## Measured Circuit & Hardware Verification (48 kHz)
-
-| Subsystem / Metric | Measured Result |
-|---|---|
-| Dual MC68HC11E1 Live OSC 1 Tuning (A4 = 440 Hz) | **440.01 Hz** (Pulse) / **440.30 Hz** (Pulse+) from live 3.000 MHz Slave `OC5` |
-| 24 dB/oct Moog Ladder Response (`fc = 1 kHz`) | **-0.19 dB** @ 100 Hz, **-12.06 dB** @ `fc`, **-28.02 dB** @ 2 kHz, **24.13 dB/oct** stopband |
-| Moog Ladder Self-Oscillation Tracking (C3–C6) | **-4.02 cents** flat across 4 octaves, **0.00 cents** drift across 44.1 / 48 / 96 kHz |
-| Moog Ladder Sub-Oscillation Floor (`DAC = 3000`) | **-131.0 dBFS** (zero false oscillation) |
-| Stereo OTA VCA Panner Separation (`CC 10 = 0 / 127`) | Hard-L **(0.535, 0.000)**, Hard-R **(0.055, 0.534)** |
-| All 100 Patches Sweep (`P01..P99` + `Prn`) | **99 / 100 audible**, 0 NaN/Inf, 0 clipping (`maxPeak = 0.514`) |
-| Full-Load CPU (Dual 68HC11E1 + Analog DSP @ 48 kHz) | **~11.3% single-core** (**8.9× realtime**), warm NVRAM reboot **268 ms** |
-
-## ROM Files
-
-Original Waldorf Electronics EPROM binaries are **not** included in this repository. Place your own 32 KB (`27C256`) EPROM dump(s) in `roms/` (or `<Documents>/OpenAM-Pulse/roms/`):
+No proprietary Waldorf Electronics EPROM binaries are included in this repository. Supply your own legally dumped 32 KB (`27C256`) Pulse and/or Pulse+ EPROM image(s):
 
 | File | Description | Size |
 |---|---|---|
-| `Waldorf Pulse v201.bin` | Waldorf Pulse OS v2.01 EPROM (`IC1008`, 27C256) | 32,768 bytes |
-| `Waldorf Pulse Plus v201.bin` | *(Optional)* Waldorf Pulse+ OS v2.01 EPROM (`IC1008`, 27C256) | 32,768 bytes |
+| `Waldorf Pulse v201.bin` (also accepts `waldorf_pulse_v201.bin` or `pulse.bin`) | Waldorf Pulse OS v2.01 EPROM (`IC1008`, 27C256) | 32,768 bytes (32 KB) |
+| `Waldorf Pulse Plus v201.bin` (optional; also accepts `waldorf_pulse_plus_v201.bin` or `pulse_plus.bin`) | Waldorf Pulse+ OS v2.01 EPROM (`IC1008`, 27C256) | 32,768 bytes (32 KB) |
 
-You can also load any compatible 32 KB Pulse / Pulse+ ROM at runtime with the **LOAD ROM** button.
+On startup, OpenAM-Pulse automatically searches:
 
-## Building from Source
+1. `<cwd>/roms/`
+2. `<plugin_or_executable>/roms/` and `<plugin_or_executable>/`
+3. `<Documents>/OpenAM-Pulse/roms/`
 
-Requires CMake 3.22+ and a C++17 compiler (JUCE 8.0.9 is fetched automatically if `-DPULSE_JUCE_DIR` is not supplied).
+You can also load any compatible 32 KB Pulse or Pulse+ EPROM at runtime using the **LOAD ROM** button in the top bar.
+
+## Emulated hardware architecture
+
+| Subsystem | Emulated hardware | Implementation details |
+|---|---|---|
+| Master MCU | Motorola MC68HC11E1 (`IC1007`, Normal Expanded Mode) @ 3.000 MHz E-clock (`emu/Cpu68hc11.h/.cpp`, `emu/PulseBoard.h/.cpp`) | Executes 32 KB EPROM (`$8000..$FFFF`) with 512 B RAM (`$0000..$01FF`) and 512 B internal EEPROM (`$B600..$B7FF`). Uploads three 512-byte Slave firmware stages over SCI (`11,718.75 bps`) at power-on, initializes blank EEPROMs with 40 user patches, runs the 523.3 Hz (`TOC2 += $1665`) modulation engine (2 envelopes, 2 LFOs, 4-slot mod matrix, glide, arpeggiator, MIDI CC/SysEx/Clock @ 31,250 bps), scans 6 pots via ADC (`PE0..PE5`), refreshes the 12-bit S&H DAC, and drives the SPI display/LED shift registers. |
+| Slave MCU | Motorola MC68HC11E1 (`IC1011`, Special Bootstrap Mode) @ 3.000 MHz E-clock | Boots from Master's SCI upload into 512 B RAM + 512 B EEPROM, exchanges 12-byte SPI packets handshaked with Master `PA0` via `PORTC.5`, scans 4 active-low panel switches (`PORTC[3:0]`), drives 6 analog waveshaper switches (`PORTB[5:0]`), and generates cycle-exact 3.000 MHz Output Compare timer edges (`OC1..OC5` on `PA7..PA3`) for all three oscillators, including `CFORC`/`OC1M` Hard Sync resets. |
+| Non-volatile memory | 3x 93C66 (256 x 16-bit) Microwire serial EEPROMs (`emu/Eeprom93C66.h`) | Bit-banged by Slave on `PORTB`/`PORTC`/`PORTA` to store all 40 user RAM patches (`P01..P40`). Full 2,560-byte NVRAM (Master EEPROM + Slave EEPROM + 3x 93C66) persists automatically in DAW plugin state. |
+| DAC and display bus | 12-bit DAC + 16-ch S&H (`$4000..$40FF`), SPI 3-digit `LTS547AP` 7-seg & LEDs | Exact bus-encoded 12-bit DAC decoding (`ch = addr & 0x0F`, `val12 = (data << 4) | ((addr >> 4) & 0x0F)`) for OSC 1/2/3 & Noise levels, ramp slope CVs, Pulse+ External Audio In VCA (`$4007`), Ladder Cutoff/Resonance, Stereo OTA VCA L/R, and Gate/CV Out. All display segments and Matrix/MIDI LEDs draw directly from Master's live SPI shift-register output. |
+| Analog oscillators and mixer | 3x timer-clocked oscillators + 4-ch mixer + avalanche noise (`dsp/PulseAnalogEngine.h/.cpp`) | Driven from Slave's 3.000 MHz `OC5/OC4` (OSC 1 + `PA3 ^ PA4` PWM XOR), `OC3/OC2` (OSC 2 + `PA5 ^ PA6` PWM XOR + `OC1` Hard Sync), and `OC1` (OSC 3), with PolyBLEP2/PolyBLAMP2 anti-aliasing at 333 ns edge timestamps, bowed-ramp curvature, OSC 2 x OSC 3 Cross-Mod (`CrS`), avalanche noise, and Pulse+ External Audio Input. |
+| Analog filter and VCA | 24 dB/oct Moog-Source transistor ladder VCF (`dsp/MoogLadderFilter.h`) + Dual LM13700 stereo VCA | ZDF/TPT 4-pole nonlinear transistor ladder (`CA3046` + `2N2484` differential pairs) solved via 3-iteration Newton-Raphson with sparse 4x4 Jacobian at adaptive 2x/4x oversampling, 384 DAC counts/octave tracking, self-oscillation, comparator feedback wired to Master `IC1 (PA2)` for calibration, and equal-power stereo panning from `$400A`/`$400B`. |
+
+## Dual firmware support and front panel
+
+![OpenAM-Pulse running Waldorf Pulse+ OS v2.01 in Shift Page 2 Oscillator PWM mode](docs/screenshots/pulse_plus_shift.png)
+
+- Switch live between **Waldorf Pulse OS v2.01** and **Waldorf Pulse+ OS v2.01** (routing DAW audio input through the Pulse+ External Audio In VCA into the Moog Ladder Filter) from the top bar.
+- Click the 3-digit 7-segment display or patch banner to open the 100-patch browser (40 User RAM `P01..P40`, 59 Factory ROM `P41..P99`, and `Prn` random patch generator).
+- Click any cell in the 6x6x2 silkscreen matrix to jump directly to that row and Page 1 / Page 2 (Shift); control the 6 fluted knobs via mouse drag or scroll wheel (Shift-drag for fine adjustment, double-click to center) and press `DOWN`, `UP`, `MODE`, and `SHIFT`.
+- Live triggered dual-trace oscilloscope, 24 dB/oct ladder filter frequency response curve, `E1/E2/L1/L2` modulation bars, stereo LED meters, `.syx` import/export, DAW automation bridged over Pulse MIDI CCs, and a playable 49-key C2-C6 mouse and QWERTY keyboard with Pitch and Mod wheels.
+
+## Hardware verification
+
+Measured at 48 kHz unless noted:
+
+| Subsystem / metric | Measured result |
+|---|---|
+| Dual MC68HC11E1 live OSC 1 tuning (A4 = 440 Hz) | 440.01 Hz (Pulse) / 440.30 Hz (Pulse+) from live 3.000 MHz Slave `OC5` |
+| 24 dB/oct Moog Ladder response (`fc = 1 kHz`) | -0.19 dB @ 100 Hz, -12.06 dB @ `fc`, -28.02 dB @ 2 kHz, 24.13 dB/oct stopband |
+| Moog Ladder self-oscillation tracking (C3-C6) | -4.02 cents across 4 octaves, 0.00 cents drift across 44.1 / 48 / 96 kHz |
+| Moog Ladder sub-oscillation floor (`DAC = 3000`) | -131.0 dBFS (no false oscillation) |
+| Stereo OTA VCA panner separation (`CC 10 = 0 / 127`) | Hard-L `(0.535, 0.000)`, Hard-R `(0.055, 0.534)` |
+| 100-patch sweep (`P01..P99` + `Prn`) | 99 / 100 audible, 0 NaN/Inf, 0 clipping (`maxPeak = 0.514`) |
+| Full-load CPU (Dual 68HC11E1 + Analog DSP @ 48 kHz) | ~11.3% single-core (`8.9x` realtime), warm NVRAM reboot `268 ms` |
+
+## Building from source
+
+Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3 and Standalone, plus AU on macOS and LV2 on Linux (override via `-DPULSE_FORMATS=...`). JUCE 8.0.9 is fetched from GitHub unless `-DPULSE_JUCE_DIR=/path/to/JUCE` is set.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-On Windows with LLVM `clang-cl` + Ninja + `xwin`:
+On Windows with LLVM `clang-cl`, Ninja, and `xwin`:
 
 ```powershell
 .\build.ps1
 ```
 
-Build outputs:
-- Standalone Windows executable: `build/OpenAMPulse_artefacts/Release/Standalone/OpenAM-Pulse.exe`
-- Windows VST3i synthesizer plugin: `build/OpenAMPulse_artefacts/Release/VST3/OpenAM-Pulse.vst3`
+Outputs are written under `build/OpenAMPulse_artefacts/Release/` (`VST3/OpenAM-Pulse.vst3`, `AU/OpenAM-Pulse.component` on macOS, `LV2/OpenAM-Pulse.lv2` on Linux, and `Standalone/OpenAM-Pulse`).
 
-### Running Verification Tests
+### Running tests
 
-```powershell
-.\build\test_68hc11.exe
-.\build\test_pulse_dsp.exe
-.\build\test_pulse_hw.exe
+```bash
+./build/test_68hc11
+./build/test_pulse_dsp
+./build/test_pulse_hw
 ```
 
-- `test_68hc11` *(no ROM required)*: verifies the MC68HC11E1 ISA, `MUL`/`IDIV`/`FDIV`, bit ops, write-1-to-clear `TFLG1` (`BCLR`), internal `PPROG` EEPROM programming, and bit-banged 93C66 Microwire EEPROM read/write.
-- `test_pulse_dsp` *(no ROM required)*: verifies the 24 dB/oct Moog Ladder frequency response, stopband slope, self-oscillation tracking across C3–C6 and 44.1 / 48 / 96 kHz, and sub-oscillation noise floor.
-- `test_pulse_hw` *(uses `roms/`)*: cold-boots both Waldorf Pulse v2.01 and Pulse+ v2.01 Dual-68HC11E1 ROMs, verifies hardware button & ADC pot paths, stereo panner separation, 100-patch audio sweep & realtime CPU speed, and NVRAM warm-reboot persistence.
+- `test_68hc11` (no ROM required): checks MC68HC11E1 ISA, `MUL`/`IDIV`/`FDIV`, bit ops, write-1-to-clear `TFLG1`, internal `PPROG` EEPROM programming, and bit-banged 93C66 Microwire EEPROM I/O.
+- `test_pulse_dsp` (no ROM required): checks 24 dB/oct Moog Ladder frequency response, stopband slope, self-oscillation tracking across C3-C6 and 44.1/48/96 kHz, and noise floor.
+- `test_pulse_hw` (uses `roms/`): cold-boots both Pulse v2.01 and Pulse+ v2.01 ROMs, verifies panel buttons, ADC pots, stereo panning, 100-patch audio sweep, realtime speed, and NVRAM warm-reboot persistence.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE).
+Licensed under the [MIT License](LICENSE). Waldorf and Waldorf Pulse are trademarks of Waldorf Music GmbH and are used solely for factual reference.
