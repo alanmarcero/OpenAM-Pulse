@@ -987,6 +987,22 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
                   && afterExt.rt.limiterMode == 2
                   && std::fabs(lockedGain - 0.36f) < 0.01f,
               "Regression: lockMasterSection preserves master volume & limiter across setStateInformation()");
+
+        // Regression: pastePatchFromClipboard preserves locked master_gain & locked parameters
+        if (auto* mg = freshProc.apvts().getParameter("master_gain")) mg->setValueNotifyingHost(0.90f);
+        freshProc.uiSetParam(pulseparams::ParamId::Cutoff, 30);
+        freshProc.copyPatchToClipboard();
+        if (auto* mg = freshProc.apvts().getParameter("master_gain")) mg->setValueNotifyingHost(0.24f);
+        freshProc.uiSetParam(pulseparams::ParamId::Cutoff, 95);
+        freshProc.midiCc().setLocked("cutoff", true);
+        freshProc.pastePatchFromClipboard();
+        const float pasteGain = freshProc.apvts().getParameter("master_gain") != nullptr
+                                    ? freshProc.apvts().getParameter("master_gain")->getValue()
+                                    : 0.0f;
+        check(std::fabs(pasteGain - 0.24f) < 0.01f
+                  && freshProc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 95,
+              "Regression: pastePatchFromClipboard preserves locked master_gain and locked cutoff");
+        freshProc.midiCc().setLocked("cutoff", false);
     }
 
     std::printf("UI Invariants summary: %s (%d failures)\n", fails == 0 ? "ALL PASSED" : "FAILED", fails);

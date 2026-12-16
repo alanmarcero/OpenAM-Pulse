@@ -242,7 +242,7 @@ private:
     void emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing);
     void publishSnapshotLocked();
     juce::MemoryBlock capturePatchStateBlock();
-    void applyPatchStateBlock(const juce::MemoryBlock& mb);
+    void applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked = false);
 
     juce::AudioProcessorValueTreeState apvts_;
 

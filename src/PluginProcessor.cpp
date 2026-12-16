@@ -1396,7 +1396,7 @@ bool OpenAmPulseProcessor::loadPatchRecord(const suite::PatchRecord& rec) {
         }
         juce::MemoryBlock mb;
         if (rec.sourceFile.loadFileAsData(mb) && mb.getSize() > 0) {
-            applyPatchStateBlock(mb);
+            applyPatchStateBlock(mb, true);
             patchManager_.recordRecent(rec.uri);
             return true;
         }
@@ -1449,7 +1449,7 @@ void OpenAmPulseProcessor::mutateCurrentPatch(float amount) {
 void OpenAmPulseProcessor::copyPatchToClipboard() { clipboardBlock_ = capturePatchStateBlock(); }
 bool OpenAmPulseProcessor::pastePatchFromClipboard() {
     if (clipboardBlock_.getSize() == 0) return false;
-    applyPatchStateBlock(clipboardBlock_);
+    applyPatchStateBlock(clipboardBlock_, true);
     return true;
 }
 
@@ -1459,7 +1459,7 @@ bool OpenAmPulseProcessor::importPatchFile(const juce::File& file) {
     if (ext == ".syx") return uiLoadSysexFile(file);
     if (ext == ".bin" || ext == ".rom") return uiLoadRomFile(file);
     juce::MemoryBlock mb;
-    if (file.loadFileAsData(mb) && mb.getSize() > 0) { applyPatchStateBlock(mb); return true; }
+    if (file.loadFileAsData(mb) && mb.getSize() > 0) { applyPatchStateBlock(mb, true); return true; }
     return false;
 }
 
@@ -1530,12 +1530,25 @@ juce::MemoryBlock OpenAmPulseProcessor::capturePatchStateBlock() {
     return mb;
 }
 
-void OpenAmPulseProcessor::applyPatchStateBlock(const juce::MemoryBlock& mb) {
+void OpenAmPulseProcessor::applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked) {
     if (mb.getSize() == 0) return;
     auto t = juce::ValueTree::readFromData(mb.getData(), mb.getSize());
     if (!t.isValid()) return;
+    std::vector<std::pair<juce::RangedAudioParameter*, float>> preserved;
+    if (preserveLocked) {
+        const bool lockMaster = extSettings_.rt.lockMasterSection;
+        for (auto* p : getParameters()) {
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p)) {
+                const auto id = ranged->getParameterID();
+                if (midiCc_.isLocked(id) || (lockMaster && id == "master_gain"))
+                    preserved.emplace_back(ranged, ranged->getValue());
+            }
+        }
+    }
     if (auto paramsTree = t.getChildWithName(apvts_.state.getType()); paramsTree.isValid())
         apvts_.replaceState(paramsTree.createCopy());
+    for (const auto& [ranged, val] : preserved)
+        ranged->setValueNotifyingHost(val);
     std::lock_guard<std::mutex> lock(hwMutex_);
     syncDirtyApvtsToMirrorLocked();
     replayEditBufferToHardwareLocked();
