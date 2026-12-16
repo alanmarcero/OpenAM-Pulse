@@ -966,6 +966,27 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         freshProc.selectAbSlot(0);
         check(freshProc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 110,
               "Phase 1: A/B Compare restores Slot A Cutoff");
+
+        // Regression: lockMasterSection preserves master volume & limiter across setStateInformation()
+        juce::MemoryBlock stateV2;
+        freshProc.getStateInformation(stateV2);
+        auto lockExt = freshProc.getExtendedSettings();
+        lockExt.rt.lockMasterSection = true;
+        lockExt.rt.masterVolumeDb = -4.5f;
+        lockExt.rt.limiterMode = 2;
+        freshProc.applyExtendedSettings(lockExt);
+        if (auto* mg = freshProc.apvts().getParameter("master_gain"))
+            mg->setValueNotifyingHost(0.36f);
+        freshProc.setStateInformation(stateV2.getData(), static_cast<int>(stateV2.getSize()));
+        const auto afterExt = freshProc.getExtendedSettings();
+        const float lockedGain = freshProc.apvts().getParameter("master_gain") != nullptr
+                                     ? freshProc.apvts().getParameter("master_gain")->getValue()
+                                     : 0.0f;
+        check(afterExt.rt.lockMasterSection
+                  && std::fabs(afterExt.rt.masterVolumeDb - (-4.5f)) < 0.01f
+                  && afterExt.rt.limiterMode == 2
+                  && std::fabs(lockedGain - 0.36f) < 0.01f,
+              "Regression: lockMasterSection preserves master volume & limiter across setStateInformation()");
     }
 
     std::printf("UI Invariants summary: %s (%d failures)\n", fails == 0 ? "ALL PASSED" : "FAILED", fails);

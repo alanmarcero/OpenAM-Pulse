@@ -26,6 +26,7 @@ add_library(pulse_core STATIC
     emu/Cpu68hc11.cpp
     emu/PulseBoard.cpp
     dsp/PulseAnalogEngine.cpp)
+set_target_properties(pulse_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
     target_include_directories(pulse_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(pulse_core PRIVATE /O2 /W3)

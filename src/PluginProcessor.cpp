@@ -1146,6 +1146,20 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
         const auto root = juce::ValueTree::fromXml(*xml);
         if (!root.isValid()) return;
 
+        bool prevLock = false;
+        float prevMasterDb = 0.0f;
+        int prevLimiterMode = 0;
+        float prevCeilingDb = -0.3f;
+        {
+            std::lock_guard<std::mutex> lock(hwMutex_);
+            prevLock = extSettings_.rt.lockMasterSection;
+            prevMasterDb = extSettings_.rt.masterVolumeDb;
+            prevLimiterMode = extSettings_.rt.limiterMode;
+            prevCeilingDb = extSettings_.rt.limiterCeilingDb;
+        }
+        auto* masterGainParam = apvts_.getParameter("master_gain");
+        const float prevMasterGainNorm = masterGainParam != nullptr ? masterGainParam->getValue() : 0.5f;
+
         if (isLegacyV1) {
             // Strip legacy v1 non-param attributes before loading APVTS!
             juce::ValueTree cleanParams = root.createCopy();
@@ -1157,6 +1171,8 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
             if (auto paramsTree = root.getChildWithName(apvts_.state.getType()); paramsTree.isValid())
                 apvts_.replaceState(paramsTree.createCopy());
         }
+        if (prevLock && masterGainParam != nullptr)
+            masterGainParam->setValueNotifyingHost(prevMasterGainNorm);
 
         // Reload saved ROM paths if provided and not yet loaded
         const juce::String savedRom = root.getProperty("romPath", "").toString();
@@ -1250,6 +1266,12 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
                 if (auto extXml = extTree.createXml()) {
                     suite::ExtendedSettings restored;
                     restored.fromXml(extXml.get());
+                    if (prevLock) {
+                        restored.rt.lockMasterSection = true;
+                        restored.rt.masterVolumeDb = prevMasterDb;
+                        restored.rt.limiterMode = prevLimiterMode;
+                        restored.rt.limiterCeilingDb = prevCeilingDb;
+                    }
                     extSettings_ = restored;
                     rtSettings_.publish(extSettings_.rt);
                 }
