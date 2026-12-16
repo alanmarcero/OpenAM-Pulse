@@ -2114,6 +2114,15 @@ void PulsePanel::openEditorParamMenu(int slotIdx) {
         }
     }
 
+    menu.addSeparator();
+    const juce::String pid(s.apvtsId);
+    const bool locked = proc_.midiCc().isLocked(pid);
+    const int mappedCc = proc_.midiCc().assignment(pid);
+    menu.addItem(9001, "Lock Param", true, locked);
+    menu.addItem(9002, proc_.midiCc().isLearning(pid) ? "Cancel MIDI Learn" : "Learn MIDI CC");
+    if (mappedCc >= 0)
+        menu.addItem(9003, "Clear MIDI CC (CC " + juce::String(mappedCc) + ")");
+
     ++openMenuCount_;
     const auto paramId = s.id;
     const int minV = s.minVal;
@@ -2121,10 +2130,23 @@ void PulsePanel::openEditorParamMenu(int slotIdx) {
     auto opts = juce::PopupMenu::Options()
                     .withTargetScreenArea(logicalToScreenRect(slot.bounds))
                     .withDeletionCheck(*this);
-    menu.showMenuAsync(opts, [safeThis, paramId, minV, isDiscrete](int res) {
+    menu.showMenuAsync(opts, [safeThis, paramId, minV, isDiscrete, pid](int res) {
         if (safeThis == nullptr) return;
         safeThis->openMenuCount_ = std::max(0, safeThis->openMenuCount_ - 1);
         if (safeThis->isDestroying_ || res <= 0) return;
+        if (res == 9001) {
+            safeThis->proc_.midiCc().setLocked(pid, !safeThis->proc_.midiCc().isLocked(pid));
+            return;
+        }
+        if (res == 9002) {
+            if (safeThis->proc_.midiCc().isLearning(pid)) safeThis->proc_.midiCc().cancelLearn();
+            else                                          safeThis->proc_.midiCc().startLearn(pid);
+            return;
+        }
+        if (res == 9003) {
+            safeThis->proc_.midiCc().assignCc(pid, -1);
+            return;
+        }
         const int chosen = isDiscrete ? (minV + res - 1) : (res - 1000);
         if (chosen == safeThis->snap_.getParamValue(paramId)) return;
         safeThis->applyDiscreteEditorParam(paramId, chosen);
@@ -2533,6 +2555,7 @@ void PulsePanel::mouseUp(const juce::MouseEvent&) {
 }
 
 void PulsePanel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
+    if (!scrollWheelEnabled_) return;
     if (wheel.deltaY == 0.0f) return;
     const auto lp = toLogical(e.position);
 

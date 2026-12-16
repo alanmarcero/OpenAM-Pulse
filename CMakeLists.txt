@@ -1,11 +1,8 @@
-# OpenAM-Pulse — Hardware-Level Waldorf Pulse / Pulse+ Synthesizer Emulator (VST3 / Standalone)
+# OpenAM-Pulse — Hardware-Level Waldorf Pulse / Pulse+ Synthesizer Emulator (VST3 / AU / LV2 / CLAP / Standalone)
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
-    if(NOT CMAKE_OSX_ARCHITECTURES)
-        set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
-    endif()
 endif()
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -19,6 +16,10 @@ project(OpenAMPulse VERSION ${PULSE_VERSION} LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+include(CTest)
+enable_testing()
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/OpenAMSuite.cmake)
 
 # Pure C++17 Dual-MC68HC11E1 hardware emulator + analog DSP core (zero JUCE dependency)
 add_library(pulse_core STATIC
@@ -38,18 +39,24 @@ option(PULSE_BUILD_TESTS "Build MC68HC11E1 CPU, analog DSP, and hardware ROM tes
 if(PULSE_BUILD_TESTS)
     add_executable(test_68hc11 tests/test_68hc11.cpp)
     target_link_libraries(test_68hc11 PRIVATE pulse_core)
+    add_test(NAME pulse_cpu_68hc11 COMMAND test_68hc11)
 
     add_executable(test_pulse_dsp tests/test_pulse_dsp.cpp)
     target_link_libraries(test_pulse_dsp PRIVATE pulse_core)
+    add_test(NAME pulse_analog_dsp COMMAND test_pulse_dsp)
 
     add_executable(test_pulse_hw tests/test_pulse_hw.cpp)
     target_link_libraries(test_pulse_hw PRIVATE pulse_core)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/Waldorf Pulse v201.bin")
+        add_test(NAME pulse_hw_rom_tests COMMAND test_pulse_hw)
+    endif()
 
     add_executable(test_pulse_params tests/test_pulse_params.cpp)
     target_include_directories(test_pulse_params PRIVATE src)
     if(NOT MSVC)
         target_compile_options(test_pulse_params PRIVATE -Wall -Wextra -Wshadow)
     endif()
+    add_test(NAME pulse_params_tests COMMAND test_pulse_params)
 endif()
 
 option(PULSE_BUILD_PLUGIN "Build JUCE VST3 / Standalone plugin" ON)
@@ -89,7 +96,7 @@ if(PULSE_BUILD_PLUGIN)
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT TRUE
         IS_MIDI_EFFECT FALSE
-        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+        EDITOR_WANTS_KEYBOARD_FOCUS FALSE
         COPY_PLUGIN_AFTER_BUILD FALSE
         VST3_CATEGORIES Instrument Synth
         AU_MAIN_TYPE kAudioUnitType_MusicDevice
@@ -114,8 +121,14 @@ if(PULSE_BUILD_PLUGIN)
         PRIVATE
             pulse_core
             juce::juce_audio_utils
+            juce::juce_gui_extra
         PUBLIC
             juce::juce_recommended_config_flags)
+
+    openam_configure_audio_drivers(OpenAMPulse)
+    openam_attach_low_latency_standalone(OpenAMPulse "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
+    openam_add_clap_target(OpenAMPulse "com.alanmarcero.openampulse" instrument synthesizer monophonic stereo)
+    openam_sign_macos_bundles(OpenAMPulse)
 
     option(PULSE_SNAPSHOT "Build headless UI screenshot and verification tool" ON)
     if(PULSE_SNAPSHOT)
@@ -134,6 +147,8 @@ if(PULSE_BUILD_PLUGIN)
         target_link_libraries(OpenAmPulseShot PRIVATE
             pulse_core
             juce::juce_audio_utils
+            juce::juce_gui_extra
             juce::juce_recommended_config_flags)
+        add_test(NAME pulse_ui_suite_checks COMMAND OpenAmPulseShot --verify-ui)
     endif()
 endif()

@@ -7,34 +7,15 @@
 namespace {
 
 int mapQwertyToMidiNote(int keyCode) {
-    // Classic 2-row synth QWERTY keyboard (C3 = 48 .. C5 = 72)
     switch (keyCode) {
-        case 'Z': return 48; // C3
-        case 'S': return 49; // C#3
-        case 'X': return 50; // D3
-        case 'D': return 51; // D#3
-        case 'C': return 52; // E3
-        case 'V': return 53; // F3
-        case 'G': return 54; // F#3
-        case 'B': return 55; // G3
-        case 'H': return 56; // G#3
-        case 'N': return 57; // A3
-        case 'J': return 58; // A#3
-        case 'M': return 59; // B3
-        case ',': return 60; // C4
-        case 'Q': return 60; // C4
-        case '2': return 61; // C#4
-        case 'W': return 62; // D4
-        case '3': return 63; // D#4
-        case 'E': return 64; // E4
-        case 'R': return 65; // F4
-        case '5': return 66; // F#4
-        case 'T': return 67; // G4
-        case '6': return 68; // G#4
-        case 'Y': return 69; // A4
-        case '7': return 70; // A#4
-        case 'U': return 71; // B4
-        case 'I': return 72; // C5
+        case 'Z': return 48; case 'S': return 49; case 'X': return 50; case 'D': return 51;
+        case 'C': return 52; case 'V': return 53; case 'G': return 54; case 'B': return 55;
+        case 'H': return 56; case 'N': return 57; case 'J': return 58; case 'M': return 59;
+        case ',': return 60;
+        case 'Q': return 60; case '2': return 61; case 'W': return 62; case '3': return 63;
+        case 'E': return 64; case 'R': return 65; case '5': return 66; case 'T': return 67;
+        case '6': return 68; case 'Y': return 69; case '7': return 70; case 'U': return 71;
+        case 'I': return 72;
         default:  return -1;
     }
 }
@@ -44,9 +25,7 @@ int computeFittedWidth(const juce::Component* comp, int logicalW, int logicalH, 
     const auto* disp = (comp != nullptr && comp->isShowing())
         ? displays.getDisplayForRect(comp->getScreenBounds())
         : displays.getPrimaryDisplay();
-    if (disp == nullptr) {
-        disp = displays.getPrimaryDisplay();
-    }
+    if (disp == nullptr) disp = displays.getPrimaryDisplay();
     if (disp != nullptr) {
         const auto area = disp->userArea;
         if (area.getWidth() > 0 && area.getHeight() > 0) {
@@ -65,21 +44,240 @@ int computeFittedWidth(const juce::Component* comp, int logicalW, int logicalH, 
 OpenAmPulseEditor::OpenAmPulseEditor(OpenAmPulseProcessor& proc)
     : AudioProcessorEditor(&proc), processor_(proc), panel_(proc)
 {
+    setWantsKeyboardFocus(false);
     addAndMakeVisible(panel_);
+    addAndMakeVisible(hoverBar_);
+
     panel_.onEditorExpandedChanged = [this](bool expanded) {
         setEditorExpanded(expanded);
     };
+    panel_.onHoverInfo = [this](const juce::String& n, const juce::String& v, int cc, bool lck, bool lrn, const juce::String& d) {
+        if (n.isEmpty()) hoverBar_.clearInfo();
+        else             hoverBar_.setInfo(n, v, cc, lck, lrn, d);
+    };
+
+    suite::SuiteToolbar::Callbacks cb;
+    cb.onPrevPatch = [this] {
+        const int cur = processor_.getCurrentProgram();
+        processor_.setCurrentProgram((cur + 99) % 100);
+    };
+    cb.onNextPatch = [this] {
+        const int cur = processor_.getCurrentProgram();
+        processor_.setCurrentProgram((cur + 1) % 100);
+    };
+    cb.onOpenBrowser = [this] { togglePatchBrowserOverlay(); };
+    cb.onUndo = [this] { processor_.performUndo(); };
+    cb.onRedo = [this] { processor_.performRedo(); };
+    cb.onSelectAb = [this](int slot) { processor_.selectAbSlot(slot); };
+    cb.onCopyAb = [this] { processor_.copyActiveAbSlot(); };
+    cb.onPanic = [this] { processor_.allNotesOff(); };
+    cb.onMasterVolumeChanged = [this](float db) {
+        auto s = processor_.getExtendedSettings();
+        s.rt.masterVolumeDb = db;
+        processor_.applyExtendedSettings(s);
+    };
+    cb.onLimiterModeChanged = [this](int mode) {
+        auto s = processor_.getExtendedSettings();
+        s.rt.limiterMode = mode;
+        processor_.applyExtendedSettings(s);
+    };
+    cb.onMasterLockToggled = [this](bool locked) {
+        auto s = processor_.getExtendedSettings();
+        s.rt.lockMasterSection = locked;
+        processor_.applyExtendedSettings(s);
+    };
+    cb.onRenderWav = [this]() -> juce::File { return processor_.renderPreviewWav(); };
+    cb.onTogglePostFx = [this] {
+        auto s = processor_.getExtendedSettings();
+        s.rt.postFx.enabled = !s.rt.postFx.enabled;
+        processor_.applyExtendedSettings(s);
+        if (suiteToolbar_) suiteToolbar_->setPostFxActive(s.rt.postFx.enabled);
+    };
+    cb.onZoomSelected = [this](float factor) {
+        const bool exp = panel_.isEditorExpanded();
+        const int logH = exp ? pulseui::PulsePanel::kExpandedH : pulseui::PulsePanel::kCompactH;
+        if (factor <= 0.0f) {
+            applyAspectAndSize(exp, computeFittedWidth(this, pulseui::PulsePanel::kLogicalW, logH, pulseui::PulsePanel::kLogicalW));
+            return;
+        }
+        applyAspectAndSize(exp, juce::roundToInt(pulseui::PulsePanel::kLogicalW * std::clamp(factor, 0.55f, 1.5f)));
+    };
+    cb.onOpenSettings = [this] { toggleExtendedSettingsOverlay(); };
+
+    suiteToolbar_ = std::make_unique<suite::SuiteToolbar>(std::move(cb), false, true, false);
+    addAndMakeVisible(*suiteToolbar_);
+
+    applyUiPreferences(processor_.getExtendedSettings());
 
     setResizable(true, true);
     const bool expanded = panel_.isEditorExpanded();
     const int logicalH = expanded ? pulseui::PulsePanel::kExpandedH : pulseui::PulsePanel::kCompactH;
-    const int initW = computeFittedWidth(this, pulseui::PulsePanel::kLogicalW, logicalH, pulseui::PulsePanel::kLogicalW);
+    const int sw = processor_.savedEditorWidth();
+    const int initW = (sw >= 800) ? sw : computeFittedWidth(this, pulseui::PulsePanel::kLogicalW, logicalH, pulseui::PulsePanel::kLogicalW);
     applyAspectAndSize(expanded, initW);
-    setWantsKeyboardFocus(true);
+
+    startTimerHz(20);
 }
 
 OpenAmPulseEditor::~OpenAmPulseEditor() {
+    stopTimer();
     releaseAllQwertyNotes();
+    fileChooser_.reset();
+    patchBrowser_.reset();
+    settingsDialog_.reset();
+    suiteToolbar_.reset();
+}
+
+void OpenAmPulseEditor::applyUiPreferences(const suite::ExtendedSettings& s) {
+    uiTheme_ = s.theme;
+    qwertyEnabled_ = s.qwertyCaptureEnabled;
+    showHoverBar_ = s.hoverBarEnabled;
+    setWantsKeyboardFocus(qwertyEnabled_);
+    panel_.setScrollWheelEnabled(s.scrollWheelEnabled);
+    tooltipWindow_.setMillisecondsBeforeTipAppears(s.tooltipsEnabled ? 550 : 1000000);
+    hoverBar_.setVisible(showHoverBar_);
+    const auto th = suite::ToolbarTheme::forTheme(uiTheme_, juce::Colour(0xFFE05248));
+    if (suiteToolbar_) {
+        suiteToolbar_->setTheme(th);
+        suiteToolbar_->setPostFxActive(s.rt.postFx.enabled);
+    }
+    hoverBar_.setTheme(th);
+    resized();
+    repaint();
+}
+
+void OpenAmPulseEditor::setBrowserOverlayVisible(bool show) {
+    if (show && !patchBrowser_) { togglePatchBrowserOverlay(); return; }
+    if (!show && patchBrowser_) { patchBrowser_.reset(); repaint(); }
+}
+
+void OpenAmPulseEditor::setSettingsOverlayVisible(bool show) {
+    if (show && !settingsDialog_) { toggleExtendedSettingsOverlay(); return; }
+    if (!show && settingsDialog_) { settingsDialog_.reset(); repaint(); }
+}
+
+void OpenAmPulseEditor::togglePatchBrowserOverlay() {
+    if (patchBrowser_) { patchBrowser_.reset(); repaint(); return; }
+    settingsDialog_.reset();
+    processor_.rebuildPatchManagerBanks();
+
+    suite::PatchBrowserComponent::Callbacks cb;
+    cb.onLoadPatch = [this](const suite::PatchRecord& r) { processor_.loadPatchRecord(r); };
+    cb.onAutoAudition = [this] { processor_.uiNoteOn(48, 105); };
+    cb.onSavePatch = [this](const juce::String& n, const juce::String&) {
+        processor_.saveCurrentPatchToUserBank(n, "user_default");
+    };
+    cb.onSavePatchAs = cb.onSavePatch;
+    cb.onRevertPatch = [this] { processor_.revertToSavedPatch(); };
+    cb.onInitPatch = [this] { processor_.initPatch(); };
+    cb.onMutatePatch = [this](float amt) { processor_.mutateCurrentPatch(amt); };
+    cb.onCopyPatch = [this] { processor_.copyPatchToClipboard(); };
+    cb.onPastePatch = [this] { processor_.pastePatchFromClipboard(); };
+    cb.onImportFiles = [this] {
+        fileChooser_ = std::make_unique<juce::FileChooser>(
+            "Import Waldorf Pulse Patches / SysEx / ROM",
+            juce::File::getSpecialLocation(juce::File::userHomeDirectory),
+            "*.syx;*.pulsepatch;*.bin;*.rom");
+        fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectMultipleItems,
+                                  [this](const juce::FileChooser& fc) {
+                                      for (const auto& f : fc.getResults()) processor_.importPatchFile(f);
+                                      processor_.rebuildPatchManagerBanks();
+                                      if (patchBrowser_) patchBrowser_->reload();
+                                  });
+    };
+    cb.onExportSyx = [this] {
+        fileChooser_ = std::make_unique<juce::FileChooser>(
+            "Export Waldorf Pulse Program SysEx (.syx)",
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("pulse_patch.syx"),
+            "*.syx");
+        fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [this](const juce::FileChooser& fc) {
+                                      const auto f = fc.getResult();
+                                      if (f != juce::File()) processor_.uiSaveSysexDump(f);
+                                  });
+    };
+    cb.onExportZip = [this] {
+        fileChooser_ = std::make_unique<juce::FileChooser>(
+            "Export Waldorf Pulse Patch Pack (.zip)",
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("OpenAM-Pulse-Pack.zip"),
+            "*.zip");
+        fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [this](const juce::FileChooser& fc) {
+                                      const auto f = fc.getResult();
+                                      if (f != juce::File()) processor_.exportPatchPackZip(f);
+                                  });
+    };
+    cb.onCreateUserBank = [this](const juce::String& n) { processor_.createUserPatchBank(n); if (patchBrowser_) patchBrowser_->reload(); };
+    cb.onRenameUserBank = [this](const juce::String& id, const juce::String& n) { processor_.renameUserPatchBank(id, n); if (patchBrowser_) patchBrowser_->reload(); };
+    cb.onDuplicateUserBank = [this](const juce::String& id) { processor_.duplicateUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
+    cb.onDeleteUserBank = [this](const juce::String& id) { processor_.deleteUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
+    cb.onClose = [this] { patchBrowser_.reset(); repaint(); };
+
+    patchBrowser_ = std::make_unique<suite::PatchBrowserComponent>(processor_.patchManager(), std::move(cb));
+    addAndMakeVisible(*patchBrowser_);
+    resized();
+}
+
+void OpenAmPulseEditor::toggleExtendedSettingsOverlay() {
+    if (settingsDialog_) { settingsDialog_.reset(); repaint(); return; }
+    patchBrowser_.reset();
+
+    suite::ExtendedSettingsDialog::Callbacks cb;
+    cb.onSettingsChanged = [this](const suite::ExtendedSettings& next) {
+        processor_.applyExtendedSettings(next);
+        applyUiPreferences(next);
+    };
+    cb.onSaveDefaults = [this]() { processor_.getExtendedSettings().saveDefaults("OpenAM-Pulse"); };
+    cb.onClose = [this] { settingsDialog_.reset(); repaint(); };
+
+    auto romInfo = processor_.buildHardwareRomInfo();
+    romInfo.onBrowseRom = [this] {
+        fileChooser_ = std::make_unique<juce::FileChooser>(
+            "Select Waldorf Pulse / Pulse+ v2.01 EPROM (.bin / .rom)",
+            juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*.bin;*.rom");
+        fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [this](const juce::FileChooser& fc) {
+                                      const auto f = fc.getResult();
+                                      if (f.existsAsFile()) processor_.uiLoadRomFile(f);
+                                  });
+    };
+    romInfo.onBackupNvram = [this] {
+        fileChooser_ = std::make_unique<juce::FileChooser>(
+            "Save Pulse 8KB NVRAM Backup",
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("pulse_nvram.bin"), "*.bin");
+        fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [this](const juce::FileChooser& fc) {
+                                      const auto f = fc.getResult();
+                                      if (f != juce::File()) processor_.exportNvramBackup(f);
+                                  });
+    };
+    romInfo.onRestoreNvram = [this] {
+        fileChooser_ = std::make_unique<juce::FileChooser>(
+            "Restore Pulse 8KB NVRAM Backup",
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.bin");
+        fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [this](const juce::FileChooser& fc) {
+                                      const auto f = fc.getResult();
+                                      if (f.existsAsFile()) processor_.importNvramBackup(f);
+                                  });
+    };
+
+    settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
+        processor_.getExtendedSettings(), &processor_.midiCc(), &processor_.mtsClient(), romInfo, std::move(cb), "OpenAM-Pulse");
+    addAndMakeVisible(*settingsDialog_);
+    resized();
+}
+
+void OpenAmPulseEditor::timerCallback() {
+    if (!suiteToolbar_) return;
+    const auto s = processor_.getUiSnapshot();
+    suiteToolbar_->setPatchDisplay(processor_.getProgramName(s.hw.program), processor_.isPatchDirty());
+    suiteToolbar_->setUndoState(processor_.canUndo(), processor_.canRedo());
+    suiteToolbar_->setAbState(processor_.abActiveSlot());
+    const auto& ext = processor_.getExtendedSettings();
+    suiteToolbar_->setMasterState(ext.rt.masterVolumeDb, ext.rt.limiterMode, ext.rt.lockMasterSection);
+    suiteToolbar_->setPostFxActive(ext.rt.postFx.enabled);
+    suiteToolbar_->updateTelemetry(s.peakL, s.peakR, s.limiterGrDb, s.clipped, s.hw.gateActive ? 1 : 0, s.cpuLoadPct);
 }
 
 void OpenAmPulseEditor::applyAspectAndSize(bool expanded, int preferredWidth) {
@@ -91,9 +289,8 @@ void OpenAmPulseEditor::applyAspectAndSize(bool expanded, int preferredWidth) {
     const int maxW = 2160;
     const int maxH = int(std::lround(double(maxW) / ratio));
 
-    if (auto* constrainer = getConstrainer()) {
+    if (auto* constrainer = getConstrainer())
         constrainer->setFixedAspectRatio(ratio);
-    }
     setResizeLimits(minW, minH, maxW, maxH);
 
     const int w = std::clamp(preferredWidth, minW, maxW);
@@ -111,8 +308,49 @@ void OpenAmPulseEditor::setEditorExpanded(bool expanded) {
     applyAspectAndSize(expanded, targetW);
 }
 
+void OpenAmPulseEditor::paint(juce::Graphics& g) {
+    g.fillAll(suite::ToolbarTheme::forTheme(uiTheme_, juce::Colour(0xFFE05248)).bg);
+}
+
+void OpenAmPulseEditor::paintOverChildren(juce::Graphics& g) {
+    if (!dragHover_) return;
+    const auto b = getLocalBounds().toFloat().reduced(8.0f);
+    g.setColour(juce::Colour(0xCC0D1014));
+    g.fillRoundedRectangle(b, 10.0f);
+    g.setColour(juce::Colour(0xFFE05248));
+    g.drawRoundedRectangle(b, 10.0f, 2.5f);
+    g.setFont(juce::Font(juce::FontOptions(22.0f).withStyle("Bold")));
+    g.setColour(juce::Colours::white);
+    g.drawText("DROP WALDORF PULSE / PULSE+ EPROM (.BIN) OR SYSEX (.SYX)",
+               b.toNearestInt(), juce::Justification::centred);
+}
+
 void OpenAmPulseEditor::resized() {
-    panel_.setBounds(getLocalBounds());
+    processor_.setSavedEditorSize(getWidth(), getHeight());
+    auto area = getLocalBounds();
+    if (suiteToolbar_) suiteToolbar_->setBounds(area.removeFromTop(kToolbarH));
+    if (showHoverBar_) hoverBar_.setBounds(area.removeFromBottom(kHoverH));
+    else               hoverBar_.setBounds(0, 0, 0, 0);
+    panel_.setBounds(area);
+
+    auto overlayArea = getLocalBounds().withTrimmedTop(kToolbarH);
+    if (patchBrowser_) patchBrowser_->setBounds(overlayArea);
+    if (settingsDialog_) settingsDialog_->setBounds(overlayArea);
+}
+
+bool OpenAmPulseEditor::isInterestedInFileDrag(const juce::StringArray& files) {
+    for (const auto& f : files) {
+        const auto ext = juce::File(f).getFileExtension().toLowerCase();
+        if (ext == ".bin" || ext == ".rom" || ext == ".syx" || ext == ".pulsepatch") return true;
+    }
+    return false;
+}
+
+void OpenAmPulseEditor::filesDropped(const juce::StringArray& files, int, int) {
+    dragHover_ = false;
+    for (const auto& f : files) processor_.importPatchFile(juce::File(f));
+    panel_.refreshSnapshot();
+    repaint();
 }
 
 void OpenAmPulseEditor::releaseAllQwertyNotes() {
@@ -129,6 +367,12 @@ void OpenAmPulseEditor::focusLost(FocusChangeType /*cause*/) {
 }
 
 bool OpenAmPulseEditor::keyPressed(const juce::KeyPress& key) {
+    if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z')) {
+        if (key.getModifiers().isShiftDown()) processor_.performRedo();
+        else                                  processor_.performUndo();
+        return true;
+    }
+    if (!qwertyEnabled_) return false;
     const int code = std::toupper(key.getKeyCode());
     const int note = mapQwertyToMidiNote(code);
     if (note >= 0 && !qwertyDown_[size_t(note)]) {
@@ -140,6 +384,7 @@ bool OpenAmPulseEditor::keyPressed(const juce::KeyPress& key) {
 }
 
 bool OpenAmPulseEditor::keyStateChanged(bool /*isKeyDown*/) {
+    if (!qwertyEnabled_) return false;
     static constexpr int kKeys[] = {
         'Z','S','X','D','C','V','G','B','H','N','J','M',',',
         'Q','2','W','3','E','R','5','T','6','Y','7','U','I'

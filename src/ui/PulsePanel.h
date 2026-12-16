@@ -29,6 +29,9 @@ public:
     bool isEditorExpanded() const { return editorExpanded_; }
     void setEditorExpanded(bool expanded);
     int currentLogicalH() const { return editorExpanded_ ? kExpandedH : kCompactH; }
+    void setScrollWheelEnabled(bool enabled) noexcept { scrollWheelEnabled_ = enabled; }
+
+    std::function<void(const juce::String&, const juce::String&, int, bool, bool, const juce::String&)> onHoverInfo;
 
     struct UpperKnobInfo {
         pulseparams::ParamId paramId = pulseparams::ParamId::Count;
@@ -150,6 +153,7 @@ private:
 
     int openMenuCount_ = 0;
     bool isDestroying_ = false;
+    bool scrollWheelEnabled_ = true;
     std::unique_ptr<juce::FileChooser> fileChooser_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PulsePanel)
