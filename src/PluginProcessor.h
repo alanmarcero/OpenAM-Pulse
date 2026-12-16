@@ -6,15 +6,27 @@
 #include "PulseParams.h"
 #include "dsp/PulseAnalogEngine.h"
 #include "emu/PulseBoard.h"
+#include "suite/AbSlots.h"
+#include "suite/ExtendedSettings.h"
+#include "suite/ExtendedSettingsDialog.h"
+#include "suite/LastSessionState.h"
+#include "suite/LockFreeQueue.h"
+#include "suite/MidiCcMapping.h"
+#include "suite/MidiOutFramer.h"
+#include "suite/ParameterUndo.h"
+#include "suite/PatchBankManager.h"
+#include "suite/PostFxRack.h"
+#include "suite/SafetyLimiter.h"
+#include "suite/StandaloneAudioBridge.h"
 
 #include <array>
 #include <atomic>
-#include <deque>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <vector>
 
-class OpenAmPulseProcessor : public juce::AudioProcessor {
+class OpenAmPulseProcessor : public juce::AudioProcessor, private juce::Timer {
 public:
     struct UiSnapshot {
         pulse::PulseBoard::HardwareState hw;
@@ -22,6 +34,9 @@ public:
         std::array<float, pulse::PulseAnalogEngine::kScopeSize> scopeR{};
         float peakL = 0.0f;
         float peakR = 0.0f;
+        float limiterGrDb = 0.0f;
+        bool clipped = false;
+        float cpuLoadPct = 0.0f;
         double cutoffHz = 1000.0;
         double resonanceK = 0.0;
         std::array<uint8_t, 6> pots{ 128, 128, 128, 128, 128, 128 };
@@ -38,15 +53,14 @@ public:
 
         int getParamValue(pulseparams::ParamId id) const {
             const auto& s = pulseparams::spec(id);
-            if (s.cc == pulseparams::kNoCc) {
+            if (s.cc == pulseparams::kNoCc)
                 return pulseparams::readGlobalParam(globals, id);
-            }
             return pulseparams::clampParam(s, int(ccValues[s.cc]));
         }
     };
 
     OpenAmPulseProcessor();
-    ~OpenAmPulseProcessor() override = default;
+    ~OpenAmPulseProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -63,7 +77,7 @@ public:
     double getTailLengthSeconds() const override { return 1.5; }
 
     int getNumPrograms() override { return 100; }
-    int getCurrentProgram() override { return currentProgram_.load(); }
+    int getCurrentProgram() override { return currentProgram_.load(std::memory_order_relaxed); }
     void setCurrentProgram(int index) override;
     const juce::String getProgramName(int index) override;
     void changeProgramName(int, const juce::String&) override {}
@@ -71,8 +85,9 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
-    // UI interaction API (thread-safe)
+    // UI interaction API (lock-free)
     UiSnapshot getUiSnapshot() const;
+    suite::HardwareRomInfo buildHardwareRomInfo() const;
 
     void uiSetButton(pulse::PulseBoard::Button btn, bool pressed);
     void uiTapButton(pulse::PulseBoard::Button btn);
@@ -89,15 +104,55 @@ public:
     void uiSetMasterGain(float gain0To1);
     void uiSwitchFirmware(bool usePulsePlus);
     void uiReboot(bool factoryReset = false);
+    void allNotesOff();
     bool uiLoadRomFile(const juce::File& file);
     bool uiLoadSysexFile(const juce::File& file);
     bool uiSaveSysexDump(const juce::File& file);
+    bool exportNvramBackup(const juce::File& file);
+    bool importNvramBackup(const juce::File& file);
 
-    bool isEditorExpanded() const { return editorExpanded_.load(); }
-    void setEditorExpanded(bool expanded) { editorExpanded_.store(expanded); }
+    bool isEditorExpanded() const { return editorExpanded_.load(std::memory_order_relaxed); }
+    void setEditorExpanded(bool expanded) { editorExpanded_.store(expanded, std::memory_order_relaxed); }
 
-    // Parameter value tree for DAW automation
     juce::AudioProcessorValueTreeState& apvts() { return apvts_; }
+
+    // Shared Suite Layer API
+    MidiCcMapping& midiCc() { return midiCc_; }
+    const suite::ExtendedSettings& getExtendedSettings() const noexcept { return extSettings_; }
+    void applyExtendedSettings(const suite::ExtendedSettings& next);
+    suite::MtsEspClient& mtsClient() noexcept { return mtsEsp_; }
+    suite::PatchBankManager& patchManager() noexcept { return patchManager_; }
+    void rebuildPatchManagerBanks();
+    bool loadPatchRecord(const suite::PatchRecord& rec);
+    bool saveCurrentPatchToUserBank(const juce::String& name, const juce::String& bankId);
+    void revertToSavedPatch();
+    void initPatch();
+    void mutateCurrentPatch(float amount);
+    void copyPatchToClipboard();
+    bool pastePatchFromClipboard();
+    bool importPatchFile(const juce::File& file);
+    bool exportPatchPackZip(const juce::File& destZip);
+    bool createUserPatchBank(const juce::String& name);
+    bool renameUserPatchBank(const juce::String& bankId, const juce::String& newName);
+    bool duplicateUserPatchBank(const juce::String& bankId);
+    bool deleteUserPatchBank(const juce::String& bankId);
+    void pushUndoSnapshot(const juce::String& label = "edit") { undo_.pushSnapshot(capturePatchStateBlock(), label); }
+    bool performUndo();
+    bool performRedo();
+    bool canUndo() const;
+    bool canRedo() const;
+    void selectAbSlot(int slot);
+    void copyActiveAbSlot();
+    int abActiveSlot() const noexcept { return abSlots_.activeSlot(); }
+    bool isPatchDirty() const noexcept { return patchDirty_.load(std::memory_order_relaxed); }
+    juce::File renderPreviewWav();
+
+    int savedEditorWidth() const noexcept { return savedEditorW_.load(std::memory_order_relaxed); }
+    int savedEditorHeight() const noexcept { return savedEditorH_.load(std::memory_order_relaxed); }
+    void setSavedEditorSize(int w, int h) noexcept {
+        savedEditorW_.store(w, std::memory_order_relaxed);
+        savedEditorH_.store(h, std::memory_order_relaxed);
+    }
 
 private:
     enum class CmdType : uint8_t {
@@ -105,56 +160,118 @@ private:
         ButtonTap,
         PotValue,
         SelectRowPage,
-        MidiBytes,
+        MidiShort,
         SetParam,
         RequestSync,
         SwitchRom,
         Reboot,
-        LoadRomBytes
+        Panic
     };
 
     struct UiCmd {
-        CmdType type = CmdType::MidiBytes;
+        CmdType type = CmdType::MidiShort;
         int arg1 = 0;
         int arg2 = 0;
-        std::vector<uint8_t> bytes;
+        uint8_t bytes[8]{};
+        uint8_t byteLen = 0;
+    };
+
+    struct SysexDumpPod {
+        std::array<uint8_t, 512> data{};
+        size_t len = 0;
+        uint32_t seq = 0;
+    };
+
+    struct UiSnapshotPod {
+        // Pure POD mirror of HardwareState + telemetry (zero heap strings on RT thread!)
+        bool romLoaded = false;
+        bool bootComplete = false;
+        bool isPulsePlus = false;
+        bool midiLed = false;
+        bool gateActive = false;
+        bool hardSync = false;
+        uint8_t program = 40;
+        uint8_t activeRow = 5;
+        bool shiftPage2 = false;
+        std::array<bool, 6> rowLeds{};
+        std::array<uint8_t, 3> segDigits{};
+        char displayText[16]{};
+        uint8_t slavePortB = 0;
+        std::array<uint16_t, 16> dac12{};
+        std::array<uint8_t, 0x50> patchRam{};
+        int8_t env1Val = 0;
+        int8_t env2Val = 0;
+        int8_t lfo1Val = 0;
+        int8_t lfo2Val = 0;
+        std::array<float, pulse::PulseAnalogEngine::kScopeSize> scopeL{};
+        std::array<float, pulse::PulseAnalogEngine::kScopeSize> scopeR{};
+        float peakL = 0.0f;
+        float peakR = 0.0f;
+        float limiterGrDb = 0.0f;
+        bool clipped = false;
+        float cpuLoadPct = 0.0f;
+        double cutoffHz = 1000.0;
+        double resonanceK = 0.0;
+        std::array<uint8_t, 6> pots{ 128, 128, 128, 128, 128, 128 };
+        std::array<uint8_t, 128> ccValues{};
+        pulseparams::GlobalState globals{};
+        float masterGain = 0.90f;
+        float pitchBend = 0.0f;
+        float modWheel = 0.0f;
+        bool hasPulseRom = false;
+        bool hasPulsePlusRom = false;
+        bool usingPulsePlus = false;
+        char romStatus[96]{};
+        std::array<bool, 128> heldNotes{};
+        uint64_t audioSeq = 0;
     };
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParamLayout();
+    void timerCallback() override;
     void discoverRoms();
     bool tryReadFile(const juce::File& f, std::vector<uint8_t>& out);
-    bool bootSelectedRom(bool preserveNvram);
-    void pushCmd(UiCmd cmd);
-    void applyParamToHardware(pulseparams::ParamId id, int rawValue);
-    void replayEditBufferToHardware();
-    void sendHardwareSyncRequests();
-    void mirrorIncomingMidi(const uint8_t* data, size_t len);
-    void syncDirtyApvtsToMirror();
-    void processUiCommands();
-    void pollDawAutomation();
-    void publishSnapshot();
+    bool bootSelectedRomLocked(bool preserveNvram);
+    void pushCmd(const UiCmd& cmd) noexcept;
+    void applyParamToHardwareLocked(pulseparams::ParamId id, int rawValue);
+    void replayEditBufferToHardwareLocked();
+    void sendHardwareSyncRequestsLocked();
+    void mirrorIncomingMidiLocked(const uint8_t* data, size_t len);
+    void syncDirtyApvtsToMirrorLocked();
+    void processUiCommandsLocked();
+    void pollDawAutomationLocked();
+    void emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing);
+    void publishSnapshotLocked();
+    juce::MemoryBlock capturePatchStateBlock();
+    void applyPatchStateBlock(const juce::MemoryBlock& mb);
 
     juce::AudioProcessorValueTreeState apvts_;
 
-    // Hardware core (audio thread owned after construction; locked by hwMutex_ during state/ROM ops)
     mutable std::mutex hwMutex_;
     pulse::PulseBoard board_;
     pulse::PulseAnalogEngine engine_;
 
+    // Pre-allocated RT work buffers (sized in prepareToPlay, zero allocs in processBlock!)
+    std::vector<float> rtExtL_;
+    std::vector<float> rtExtR_;
+    std::vector<float> rtTmpL_;
+    std::vector<float> rtTmpR_;
+
     std::vector<uint8_t> pulseRomBytes_;
     std::vector<uint8_t> pulsePlusRomBytes_;
+    juce::String pulseRomPath_;
+    juce::String pulsePlusRomPath_;
+    std::string loadedRomSha256_;
+    uint32_t loadedRomCrc32_ = 0;
     bool usingPulsePlus_ = false;
-    std::string romStatus_ = "NO ROM";
+    char romStatusBuf_[96]{};
     std::array<uint8_t, pulse::PulseBoard::kNvramSize> savedNvram_{};
     bool hasSavedNvram_ = false;
 
-    // Button tap timers (audio-thread managed, in samples)
     int tapReleaseSamples_[4]{ 0, 0, 0, 0 };
     int pendingRowTarget_ = -1;
     int pendingPageTarget_ = -1;
     int pendingStepCooldown_ = 0;
 
-    // Live 68-param CC mirror + Global SysEx state (audio-thread owned under hwMutex_)
     std::array<uint8_t, 128> ccState_{};
     std::array<uint8_t, 0x50> lastPatchRam_{};
     bool hasLastPatchRam_ = false;
@@ -165,14 +282,12 @@ private:
     bool pendingStateReplay_ = false;
     int suppressSyncMidiOutSamples_ = 0;
 
-    // Virtual front-panel state when no EPROM binary is loaded yet
-    uint8_t virtualActiveRow_ = 5;   // Row 5 (VCF/VCA) by default
+    uint8_t virtualActiveRow_ = 5;
     bool virtualShiftPage2_ = false;
-    uint8_t virtualProgram_ = 40;    // P41 default
+    uint8_t virtualProgram_ = 40;
     uint8_t virtualModSlot_ = 0;
     bool virtualBtnPrev_[4]{ false, false, false, false };
 
-    // DAW automation change tracking (all 72 Pulse/Pulse+ parameters)
     struct AutoParam {
         pulseparams::ParamId paramId = pulseparams::ParamId::Cutoff;
         std::atomic<float>* raw = nullptr;
@@ -181,26 +296,56 @@ private:
     std::vector<AutoParam> autoParams_;
     std::atomic<float>* masterGainParam_ = nullptr;
 
-    // UI command queue
-    std::mutex cmdMutex_;
-    std::deque<UiCmd> cmdQueue_;
+    // Lock-free UI -> Audio & Audio -> UI transport
+    suite::SpscRing<UiCmd, 256> uiCmdFifo_;
+    suite::SpscRing<uint8_t, 4096> sysexTxFifo_;
+    mutable suite::TripleBuffer<UiSnapshotPod> snapPodBuf_;
+    mutable suite::TripleBuffer<SysexDumpPod> sysexDumpBuf_;
+    uint32_t sysexDumpSeq_ = 0;
+    uint64_t audioSeq_ = 0;
 
-    // Snapshot for UI thread
-    mutable std::mutex snapMutex_;
-    UiSnapshot snapshot_;
-    std::atomic<int> currentProgram_{ 0 };
+    // Immediate UI-thread pending param mirror (guarantees zero snap-back before processBlock runs!)
+    struct PendingUiOverlay {
+        std::array<uint8_t, 128> cc{};
+        std::array<uint64_t, 128> ccAtAudioSeq{};
+        pulseparams::GlobalState globals{};
+        uint64_t globalsAtAudioSeq = 0;
+        float masterGain = 0.90f;
+        uint64_t masterAtAudioSeq = 0;
+    };
+    mutable std::mutex uiOverlayMutex_;
+    PendingUiOverlay uiOverlay_{};
+
+    std::atomic<int> currentProgram_{ 40 };
     std::atomic<bool> editorExpanded_{ true };
+    std::atomic<bool> patchDirty_{ false };
+    std::atomic<int> savedEditorW_{ 0 };
+    std::atomic<int> savedEditorH_{ 0 };
 
-    // Live performance telemetry
     std::array<bool, 128> heldNotes_{};
     float pitchBendNorm_ = 0.0f;
     float modWheelNorm_ = 0.0f;
     double sampleRate_ = 48000.0;
+    bool hostWasPlaying_ = false;
+    double midiClockPhase_ = 0.0;
+    float lastCpuPct_ = 0.0f;
 
-    // Captured MIDI SysEx dump & stateful MIDI Out reassembler
-    std::mutex sysexMutex_;
-    std::vector<uint8_t> lastSysexDump_;
     pulseparams::MidiOutStreamParser txParser_;
+    suite::MidiOutFramer<> midiOutFramer_;
+
+    MidiCcMapping midiCc_{ apvts_ };
+    suite::StateUndoManager undo_;
+    suite::AbCompareSlots abSlots_;
+    suite::ExtendedSettings extSettings_;
+    mutable suite::TripleBuffer<suite::RtSettings> rtSettings_;
+    suite::MtsEspClient mtsEsp_;
+    suite::PostFxRack postFx_;
+    suite::SafetyLimiter safetyLimiter_;
+    suite::PatchBankManager patchManager_{ "OpenAM-Pulse" };
+    juce::File userBanksRoot_;
+    juce::MemoryBlock lastSavedBlock_;
+    juce::MemoryBlock clipboardBlock_;
+    suite::LastSessionState lastSession_{ *this, "OpenAM-Pulse" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenAmPulseProcessor)
 };

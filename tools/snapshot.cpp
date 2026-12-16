@@ -399,12 +399,17 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
 
     ed->setSize(pulseui::PulsePanel::kLogicalW, pulseui::PulsePanel::kExpandedH);
     ed->resized();
+    auto toPanelPx = [&](juce::Point<float> lp) -> juce::Point<float> {
+        const float sx = float(ed->panel().getWidth()) / float(pulseui::PulsePanel::kLogicalW);
+        const float sy = float(ed->panel().getHeight()) / float(ed->panel().currentLogicalH());
+        return { lp.x * sx, lp.y * sy };
+    };
     auto makeMouse = [&](juce::Point<float> pos, juce::ModifierKeys mods,
                          juce::Point<float> downPos, int clicks = 1) {
         const auto now = juce::Time::getCurrentTime();
         return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),
-                                pos, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                                &ed->panel(), &ed->panel(), now, downPos, now, clicks, false);
+                                toPanelPx(pos), mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                &ed->panel(), &ed->panel(), now, toPanelPx(downPos), now, clicks, false);
     };
 
     // Right-click on EDITOR toggle must NOT collapse; left-click MUST collapse and re-expand
@@ -887,6 +892,82 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         check(!juce::PopupMenu::dismissAllActiveMenus(), "Editor teardown dismisses open PopupMenu cleanly");
     }
 
+    // 7. Phase 0-3 Suite Regression Checks: clean v2 state separation, MidiOutFramer, PostFx default bypass,
+    //    QWERTY default OFF, Undo/Redo, A/B compare, and PatchBrowser/ExtendedSettings overlays.
+    {
+        juce::MemoryBlock v2Blob;
+        proc.getStateInformation(v2Blob);
+        auto v2Xml = juce::AudioProcessor::getXmlFromBinary(v2Blob.getData(), int(v2Blob.getSize()));
+        check(v2Xml != nullptr && v2Xml->hasTagName("OpenPulseState"),
+              "Phase 0: State serializes clean v2 <OpenPulseState> wrapper");
+        if (v2Xml != nullptr) {
+            auto* paramsChild = v2Xml->getChildByName("PARAMS");
+            check(paramsChild != nullptr, "Phase 0: <OpenPulseState> contains clean <PARAMS> child");
+            if (paramsChild != nullptr) {
+                check(!paramsChild->hasAttribute("ccState")
+                      && !paramsChild->hasAttribute("nvram")
+                      && !paramsChild->hasAttribute("romPath")
+                      && !paramsChild->hasAttribute("editorExpanded"),
+                      "Phase 0: Non-parameter metadata separated cleanly from APVTS <PARAMS>");
+            }
+        }
+        check(!proc.apvts().state.hasProperty("ccState")
+              && !proc.apvts().state.hasProperty("nvram")
+              && !proc.apvts().state.hasProperty("romPath"),
+              "Phase 0: apvts().state remains free of non-parameter properties");
+
+        // PostFxRack must default bypassed for authentic hardware playback
+        OpenAmPulseProcessor freshProc;
+        freshProc.prepareToPlay(48000.0, 256);
+        check(!freshProc.getExtendedSettings().rt.postFx.enabled,
+              "Phase 3: Optional PostFxRack defaults to bypassed");
+
+        // MidiOutFramer split SysEx + interleaved realtime + 3-byte CC
+        suite::MidiOutFramer<> framer;
+        juce::MidiBuffer outMidi;
+        const uint8_t stream[] = { 0xF0, 0x3E, 0x0B, 0xF8, 0x00, 0x20, 0x7F, 0xF7, 0xB0, 0x32, 0x55 };
+        for (uint8_t b : stream) framer.pushByteToMidiBuffer(b, 0, outMidi);
+        int syxCount = 0, rtCount = 0, ccCount = 0;
+        for (const auto meta : outMidi) {
+            const auto msg = meta.getMessage();
+            if (msg.isSysEx() && msg.getRawDataSize() == 7) ++syxCount;
+            else if (msg.isMidiClock()) ++rtCount;
+            else if (msg.isController() && msg.getControllerNumber() == 50 && msg.getControllerValue() == 85) ++ccCount;
+        }
+        check(syxCount == 1 && rtCount == 1 && ccCount == 1,
+              "Phase 0: MidiOutFramer frames split SysEx + interleaved clock + CC cleanly");
+
+        // QWERTY capture defaults OFF in plugin formats, overlays open/close cleanly
+        std::unique_ptr<OpenAmPulseEditor> edSuite(static_cast<OpenAmPulseEditor*>(freshProc.createEditor()));
+        check(edSuite != nullptr && !edSuite->getWantsKeyboardFocus(),
+              "Phase 1: QWERTY keyboard capture defaults OFF in plugin editor");
+        if (edSuite) {
+            edSuite->setSize(1200, 1050);
+            edSuite->setBrowserOverlayVisible(true);
+            edSuite->setBrowserOverlayVisible(false);
+            edSuite->setSettingsOverlayVisible(true);
+            edSuite->setSettingsOverlayVisible(false);
+        }
+
+        // Undo / Redo + A/B Compare
+        freshProc.uiSetParam(pulseparams::ParamId::Cutoff, 42);
+        freshProc.pushUndoSnapshot("Cut 42");
+        freshProc.uiSetParam(pulseparams::ParamId::Cutoff, 110);
+        freshProc.pushUndoSnapshot("Cut 110");
+        check(freshProc.canUndo(), "Phase 1: Undo stack records snapshots");
+        freshProc.performUndo();
+        check(freshProc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 42,
+              "Phase 1: Undo restores prior Cutoff value");
+        freshProc.performRedo();
+        check(freshProc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 110,
+              "Phase 1: Redo restores Cutoff value");
+        freshProc.selectAbSlot(1);
+        freshProc.uiSetParam(pulseparams::ParamId::Cutoff, 30);
+        freshProc.selectAbSlot(0);
+        check(freshProc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 110,
+              "Phase 1: A/B Compare restores Slot A Cutoff");
+    }
+
     std::printf("UI Invariants summary: %s (%d failures)\n", fails == 0 ? "ALL PASSED" : "FAILED", fails);
     return fails;
 }
@@ -897,10 +978,16 @@ int main(int argc, char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
 
     bool testUiOnly = false;
+    bool demoSingle = false;
     juce::String outPath = "docs/screenshots/preview.png";
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--test-ui") == 0) {
+        if (std::strcmp(argv[i], "--test-ui") == 0 || std::strcmp(argv[i], "--verify-ui") == 0) {
             testUiOnly = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--demo-single") == 0 && i + 1 < argc) {
+            demoSingle = true;
+            outPath = juce::String(argv[++i]);
             continue;
         }
         outPath = juce::String(argv[i]);
@@ -964,6 +1051,11 @@ int main(int argc, char** argv) {
     // Always run UI invariants before rendering screenshots
     if (runUiInvariants(proc) != 0) {
         return 1;
+    }
+
+    if (demoSingle) {
+        const auto s1 = makePreviewSnapshot(false);
+        return renderPng(outPath, &s1, true) ? 0 : 1;
     }
 
     if (!hasLiveRom) {
