@@ -108,6 +108,8 @@ void PulseBoard::wireCallbacks() {
     };
 
     master_.setCallbacks(std::move(mcb));
+    master_.setFastRom(rom_.data());
+    master_.setFastDac(dac12_.data());
 
     // --- SLAVE MC68HC11E1 (IC1011) ---
     Cpu68hc11::BusCallbacks scb;
@@ -215,7 +217,9 @@ void PulseBoard::runCycles(uint32_t cycles) {
         while (slave_.totalCycles() < master_.totalCycles()) {
             slave_.step();
         }
-        processMidiInPacing(mc);
+        if (midiInCooldown_ > 0 || !midiInFifo_.empty() || masterBootPhase_) {
+            processMidiInPacing(mc);
+        }
     }
 }
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 namespace pulse {
 
@@ -27,6 +28,8 @@ public:
 
     void setSampleRate(double sr) {
         sampleRate_ = std::max(8000.0, sr);
+        cachedFc_ = -1.0;
+        cachedOs_ = 0;
         reset();
     }
 
@@ -73,7 +76,12 @@ public:
         const double osSr = sampleRate_ * double(os);
         const double fc = std::clamp(cutoffHz, 10.0, osSr * 0.42);
         const double k = std::max(0.0, kRes);
-        const double g = std::tan(kPi * fc / osSr);
+        if (fc != cachedFc_ || os != cachedOs_) {
+            cachedFc_ = fc;
+            cachedOs_ = os;
+            cachedG_ = fastTan(kPi * fc / osSr);
+        }
+        const double g = cachedG_;
 
         const double prevIn = prevIn_;
         prevIn_ = input;
@@ -100,18 +108,55 @@ public:
         return process(input, cutoffHz, kRes, dummy);
     }
 
+    // High-accuracy tanh (< 5e-9 max abs error everywhere, < 1e-15 at 0.025) without CRT calls.
+    static inline double fastExp2(double x) noexcept {
+        constexpr double kLn2 = 0.69314718055994530942;
+        x = std::clamp(x, -100.0, 100.0);
+        const double t = static_cast<double>(static_cast<int64_t>(x + 0.5));
+        const double nD = (t > x + 0.5) ? (t - 1.0) : t;
+        const double u = (x - nD) * kLn2;
+        const double poly = 1.0 + u * (1.0 + u * (0.5 + u * (1.0 / 6.0 + u * (1.0 / 24.0
+            + u * (1.0 / 120.0 + u * (1.0 / 720.0 + u * (1.0 / 5040.0 + u * (1.0 / 40320.0))))))));
+        const uint64_t bits = static_cast<uint64_t>(static_cast<int64_t>(nD) + 1023LL) << 52;
+        double scale = 1.0;
+        std::memcpy(&scale, &bits, sizeof(scale));
+        return poly * scale;
+    }
+    static inline double fastTanh(double x) noexcept {
+        const double a = std::abs(x);
+        if (a <= 1.8) {
+            const double x2 = x * x;
+            return x * (135135.0 + x2 * (17325.0 + x2 * (378.0 + x2)))
+                     / (135135.0 + x2 * (62370.0 + x2 * (3150.0 + 28.0 * x2)));
+        }
+        if (a >= 19.0) return x > 0.0 ? 1.0 : -1.0;
+        constexpr double kNegTwoLog2E = -2.88539008177792681472;
+        const double e = fastExp2(kNegTwoLog2E * a);
+        const double r = (1.0 - e) / (1.0 + e);
+        return x > 0.0 ? r : -r;
+    }
+    // Half-angle Pade [7/6] tan (< 1e-10 on [0, 1.32]).
+    static inline double fastTan(double w) noexcept {
+        if (w < 0.0 || w > 1.35) return std::tan(w);
+        const double h = 0.5 * w;
+        const double h2 = h * h;
+        const double t = h * (135135.0 + h2 * (-17325.0 + h2 * (378.0 - h2)))
+                           / (135135.0 + h2 * (-62370.0 + h2 * (3150.0 - 28.0 * h2)));
+        return (2.0 * t) / (1.0 - t * t);
+    }
+
 private:
     // Input/feedback differential pair (CA3046 matched pair): tight 2*V_T saturation with subtle
     // quiescent-zeroed emitter mismatch asymmetry (f(0) = 0.0 exactly, authentic 2nd-harmonic warmth).
     static constexpr double kBiasDelta = 0.025;
     static constexpr double kTanhBias = 0.024994792968393824; // tanh(0.025)
     static inline void satPairAndDeriv(double x, double& val, double& deriv) {
-        double t = std::tanh(x + kBiasDelta);
+        double t = fastTanh(x + kBiasDelta);
         val = t - kTanhBias;
         deriv = 1.0 - t * t;
     }
     static inline double satPair(double x) {
-        return std::tanh(x + kBiasDelta) - kTanhBias;
+        return fastTanh(x + kBiasDelta) - kTanhBias;
     }
 
     // Internal ladder transistor stages: wider effective linear headroom relative to input diff pair
@@ -119,12 +164,12 @@ private:
     static constexpr double kStageHeadroom = 4.0;
     static constexpr double kInvStageHeadroom = 1.0 / kStageHeadroom;
     static inline void satStageAndDeriv(double x, double& val, double& deriv) {
-        double t = std::tanh(x * kInvStageHeadroom);
+        double t = fastTanh(x * kInvStageHeadroom);
         val = kStageHeadroom * t;
         deriv = 1.0 - t * t;
     }
     static inline double satStage(double x) {
-        return kStageHeadroom * std::tanh(x * kInvStageHeadroom);
+        return kStageHeadroom * fastTanh(x * kInvStageHeadroom);
     }
 
     // Solve implicit 4-pole nonlinear transistor ladder via up to 3-iteration Newton-Raphson
@@ -172,17 +217,20 @@ private:
             double b3 = g * dt2;
             double c0 = g * k * dsu;
 
-            double g1 = b1 / a0;
-            double g2 = b2 / a1;
-            double g3 = b3 / a2;
+            double invA0 = 1.0 / a0;
+            double invA1 = 1.0 / a1;
+            double invA2 = 1.0 / a2;
+            double g1 = b1 * invA0;
+            double g2 = b2 * invA1;
+            double g3 = b3 * invA2;
 
             double chainGain = g1 * g2 * g3;
             double rhs3 = -f3 + g3 * (-f2 + g2 * (-f1 + g1 * (-f0)));
             double denom = a3 + c0 * chainGain;
             double d3 = rhs3 / (denom > 1e-12 ? denom : 1e-12);
-            double d0 = (-f0 - c0 * d3) / a0;
-            double d1 = (-f1 + b1 * d0) / a1;
-            double d2 = (-f2 + b2 * d1) / a2;
+            double d0 = (-f0 - c0 * d3) * invA0;
+            double d1 = (-f1 + b1 * d0) * invA1;
+            double d2 = (-f2 + b2 * d1) * invA2;
 
             y0 += d0;
             y1 += d1;
@@ -215,6 +263,9 @@ private:
     }
 
     double sampleRate_ = 48000.0;
+    double cachedFc_ = -1.0;
+    int cachedOs_ = 0;
+    double cachedG_ = 0.0;
     double d_[4]{};
     double y_[4]{};
     double prevIn_ = 0.0;

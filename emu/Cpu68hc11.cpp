@@ -131,14 +131,17 @@ uint8_t Cpu68hc11::peek8(uint16_t addr) const {
 }
 
 uint8_t Cpu68hc11::read8(uint16_t addr) {
-    if (addr >= regBase_ && addr < uint32_t(regBase_) + 0x40) {
-        return readReg(uint8_t(addr - regBase_));
-    }
-    if (addr >= ramBase_ && addr < uint32_t(ramBase_) + 512) {
+    if (uint32_t(addr - ramBase_) < 512u && uint32_t(addr - regBase_) >= 0x40u) {
         return ram_[addr - ramBase_];
     }
-    if ((config_ & 0x01) && addr >= 0xB600 && addr <= 0xB7FF) {
-        return eeprom_[addr - 0xB600];
+    if (uint32_t(addr - regBase_) < 0x40u) {
+        return readReg(uint8_t(addr - regBase_));
+    }
+    if ((config_ & 0x01) && uint32_t(addr - 0xB600u) < 512u) {
+        return eeprom_[addr - 0xB600u];
+    }
+    if (fastRom_) {
+        return (addr >= 0x8000u) ? fastRom_[addr - 0x8000u] : 0xFFu;
     }
     if (cb_.extRead) {
         return cb_.extRead(addr);
@@ -147,20 +150,26 @@ uint8_t Cpu68hc11::read8(uint16_t addr) {
 }
 
 void Cpu68hc11::write8(uint16_t addr, uint8_t val) {
-    if (addr >= regBase_ && addr < uint32_t(regBase_) + 0x40) {
+    if (uint32_t(addr - regBase_) < 0x40u) {
         writeReg(uint8_t(addr - regBase_), val);
         return;
     }
-    if (addr >= ramBase_ && addr < uint32_t(ramBase_) + 512) {
+    if (uint32_t(addr - ramBase_) < 512u) {
         ram_[addr - ramBase_] = val;
         return;
     }
-    if ((config_ & 0x01) && addr >= 0xB600 && addr <= 0xB7FF) {
+    if ((config_ & 0x01) && uint32_t(addr - 0xB600u) < 512u) {
         // EEPROM programming latch (when PPROG EELAT=1 and EEPGM=0)
         if ((pprog_ & 0x02) && !(pprog_ & 0x01)) {
-            eeLatchAddr_ = addr - 0xB600;
+            eeLatchAddr_ = addr - 0xB600u;
             eeLatchData_ = val;
             eeLatched_ = true;
+        }
+        return;
+    }
+    if (fastDac_) {
+        if ((addr & 0xFF00u) == 0x4000u) {
+            fastDac_[addr & 0x0Fu] = uint16_t((uint16_t(val) << 4) | ((addr >> 4) & 0x0Fu));
         }
         return;
     }
@@ -519,14 +528,15 @@ void Cpu68hc11::advancePeripherals(uint32_t cycles) {
     totalCycles_ += cycles;
 
     // 1. Timer TCNT + Output Compare OC1..OC5 + TOI
-    uint32_t prescale = timerPrescaler();
-    uint32_t ticks = 0;
-    if (prescale == 1) {
-        ticks = cycles;
-    } else {
+    const uint8_t prBits = tmsk2_ & 0x03u;
+    static constexpr uint8_t kPrShift[4] = { 0, 2, 3, 4 };
+    const uint8_t prShift = kPrShift[prBits];
+    const uint32_t prescale = 1u << prShift;
+    uint32_t ticks = cycles;
+    if (prBits != 0u) {
         tcntPrescaleAccum_ += cycles;
-        ticks = tcntPrescaleAccum_ / prescale;
-        tcntPrescaleAccum_ %= prescale;
+        ticks = tcntPrescaleAccum_ >> prShift;
+        tcntPrescaleAccum_ &= (prescale - 1u);
     }
 
     if (ticks > 0) {
@@ -538,19 +548,19 @@ void Cpu68hc11::advancePeripherals(uint32_t cycles) {
         }
 
         // Fast check if any OC1..OC5 matched in (oldTcnt, oldTcnt + ticks]
-        uint32_t deltas[5];
-        int matchCount = 0;
-        for (int i = 0; i < 5; ++i) {
-            uint16_t d = uint16_t(toc_[i] - oldTcnt);
-            if (d >= 1 && d <= ticks) {
-                deltas[i] = d;
-                ++matchCount;
-            } else {
-                deltas[i] = 0;
-            }
-        }
-
-        if (matchCount > 0) {
+        const bool m0 = uint32_t(uint16_t(toc_[0] - oldTcnt) - 1u) < ticks;
+        const bool m1 = uint32_t(uint16_t(toc_[1] - oldTcnt) - 1u) < ticks;
+        const bool m2 = uint32_t(uint16_t(toc_[2] - oldTcnt) - 1u) < ticks;
+        const bool m3 = uint32_t(uint16_t(toc_[3] - oldTcnt) - 1u) < ticks;
+        const bool m4 = uint32_t(uint16_t(toc_[4] - oldTcnt) - 1u) < ticks;
+        if (m0 || m1 || m2 || m3 || m4) {
+            uint32_t deltas[5] = {
+                m0 ? uint32_t(uint16_t(toc_[0] - oldTcnt)) : 0u,
+                m1 ? uint32_t(uint16_t(toc_[1] - oldTcnt)) : 0u,
+                m2 ? uint32_t(uint16_t(toc_[2] - oldTcnt)) : 0u,
+                m3 ? uint32_t(uint16_t(toc_[3] - oldTcnt)) : 0u,
+                m4 ? uint32_t(uint16_t(toc_[4] - oldTcnt)) : 0u
+            };
             // Dispatch compare matches in chronological order of delta
             static constexpr uint8_t kOcFlag[5] = { 0x80, 0x40, 0x20, 0x10, 0x08 };
             uint8_t handled = 0;
@@ -571,7 +581,7 @@ void Cpu68hc11::advancePeripherals(uint32_t cycles) {
                     }
                 }
                 tflg1_ |= firedMask;
-                uint64_t evCycle = startCycle + uint64_t(minD) * prescale;
+                uint64_t evCycle = startCycle + (uint64_t(minD) << prShift);
                 applyOutputComparePin(firedMask, evCycle, false);
             }
         }
@@ -635,6 +645,11 @@ bool Cpu68hc11::servicePendingInterrupt() {
         return true;
     }
     if (ccr_ & CCR_I) return false;
+    if (!irqLine_ && !(tmsk1_ & tflg1_) && !((tmsk2_ & tflg2_) & 0xF0u) &&
+        !((spcr_ & spsr_) & 0x80u) && !((sccr2_ & scsr_) & 0xC0u) &&
+        !((sccr2_ & 0x20u) && (scsr_ & 0x28u)) && !((sccr2_ & 0x10u) && (scsr_ & 0x10u))) {
+        return false;
+    }
 
     // Maskable interrupt sources (indices 0..14 correspond to $FFD6..$FFF2)
     // Priority order (highest first): IRQ(14), RTI(13), IC1(12), IC2(11), IC3(10),

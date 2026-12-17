@@ -375,7 +375,7 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
         // pushing mixer levels high saturates the ladder input warmly for that iconic fat Pulse bass!
         double mix = (s1 * lvl1 + s2 * lvl2 + s3 * lvl3 + sNoise * lvlN) * 0.42 + extSig;
         // Gentle analog pre-filter op-amp saturation (keeps clean headroom on 1 osc, warm crunch on 3 oscs)
-        double mixDriven = std::tanh(mix * 1.15) * 0.92;
+        double mixDriven = MoogLadderFilter::fastTanh(mix * 1.15) * 0.92;
 
         // 24 dB/oct Discrete Moog-Source Transistor Ladder VCF
         if (std::abs(cutDac - cachedCutDac_) > 1e-6) {
@@ -402,8 +402,8 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
         double gainR = (vcaR > 0.002) ? std::max(0.0, (vcaR - 0.02) / 0.98) : 0.0;
 
         // Subtle LM13700 linearized OTA warmth + analog output headroom
-        double yL = std::tanh(filtered * gainL * 1.25) * 0.88;
-        double yR = std::tanh(filtered * gainR * 1.25) * 0.88;
+        double yL = (gainL > 0.0) ? (MoogLadderFilter::fastTanh(filtered * gainL * 1.25) * 0.88) : 0.0;
+        double yR = (gainR > 0.0) ? (MoogLadderFilter::fastTanh(filtered * gainR * 1.25) * 0.88) : 0.0;
 
         // Output AC-coupling DC blocker (~10 Hz)
         double dcL = yL - outDcX_[0] + dcAlpha_ * outDcY_[0];
