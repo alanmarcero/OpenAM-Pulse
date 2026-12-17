@@ -178,6 +178,23 @@ int main() {
     testTflg1BclrWrite1ToClear();
     testInternalEepromProgramming();
     testMicrowire93C66();
+    {
+        // Regression: FDIV overflow (X <= D, ((D<<16)/X)&0xFFFF == 0) must not divide by overwritten X=0
+        std::array<uint8_t, 65536> mem{};
+        mem[0xFFFE] = 0x80; mem[0xFFFF] = 0x00;
+        mem[0x8000] = 0xCC; mem[0x8001] = 0x00; mem[0x8002] = 0x05; // LDD #$0005
+        mem[0x8003] = 0xCE; mem[0x8004] = 0x00; mem[0x8005] = 0x01; // LDX #$0001
+        mem[0x8006] = 0x03; // FDIV
+        pulse::Cpu68hc11 cpu;
+        pulse::Cpu68hc11::BusCallbacks cb{};
+        cb.extRead = [&](uint16_t a) { return mem[a]; };
+        cb.extWrite = [&](uint16_t a, uint8_t v) { mem[a] = v; };
+        cpu.setCallbacks(cb);
+        cpu.reset(false);
+        cpu.step(); cpu.step(); cpu.step();
+        CHECK((cpu.ccr() & pulse::Cpu68hc11::CCR_V) != 0 && (cpu.ccr() & pulse::Cpu68hc11::CCR_C) == 0,
+              "FDIV overflow with X=1 sets V=1, C=0 without divide-by-zero");
+    }
     if (gFails == 0) {
         std::printf("ALL MC68HC11E1 & 93C66 UNIT TESTS PASSED!\n");
         return 0;
