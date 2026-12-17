@@ -231,20 +231,26 @@ bool OpenAmPulseProcessor::bootSelectedRomLocked(bool preserveNvram) {
 }
 
 void OpenAmPulseProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
-    std::lock_guard<std::mutex> lock(hwMutex_);
-    sampleRate_ = std::max(8000.0, sampleRate);
-    engine_.setSampleRate(sampleRate_);
-    postFx_.prepare(sampleRate_);
-    safetyLimiter_.prepare(sampleRate_);
-    midiOutFramer_.reset();
-    midiClockPhase_ = 0.0;
-    hostWasPlaying_ = false;
-    const size_t cap = static_cast<size_t>(std::max(4096, samplesPerBlock * 2));
-    rtExtL_.assign(cap, 0.0f);
-    rtExtR_.assign(cap, 0.0f);
-    rtTmpL_.assign(cap, 0.0f);
-    rtTmpR_.assign(cap, 0.0f);
-    setLatencySamples(safetyLimiter_.latencySamples());
+    int latency = 0;
+    {
+        std::lock_guard<std::mutex> lock(hwMutex_);
+        sampleRate_ = std::max(8000.0, sampleRate);
+        engine_.setSampleRate(sampleRate_);
+        postFx_.prepare(sampleRate_);
+        safetyLimiter_.prepare(sampleRate_);
+        const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
+        safetyLimiter_.setMode(mode);
+        latency = suite::SafetyLimiter::latencyForMode(mode);
+        midiOutFramer_.reset();
+        midiClockPhase_ = 0.0;
+        hostWasPlaying_ = false;
+        const size_t cap = static_cast<size_t>(std::max(4096, samplesPerBlock * 2));
+        rtExtL_.assign(cap, 0.0f);
+        rtExtR_.assign(cap, 0.0f);
+        rtTmpL_.assign(cap, 0.0f);
+        rtTmpR_.assign(cap, 0.0f);
+    }
+    setLatencySamples(latency);
 }
 
 void OpenAmPulseProcessor::releaseResources() {}
@@ -902,7 +908,7 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     // Master Volume + Safety Limiter
     safetyLimiter_.setMasterVolumeDb(rt.masterVolumeDb);
-    safetyLimiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(rt.limiterMode));
+    safetyLimiter_.setMode(suite::SafetyLimiter::effectiveMode(rt.limiterMode, rt.zeroLatencyMode));
     safetyLimiter_.setCeilingDb(rt.limiterCeilingDb);
     safetyLimiter_.process(rtTmpL_.data(), rtTmpR_.data(), safeN);
 
@@ -1161,6 +1167,8 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (!xml) return;
 
+    bool extRestored = false;
+    int restoredLat = 0;
     {
         auto suppress = lastSession_.suppressMarkingDirty();
         const bool isLegacyV1 = xml->hasTagName(apvts_.state.getType());
@@ -1295,6 +1303,12 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
                     }
                     extSettings_ = restored;
                     rtSettings_.publish(extSettings_.rt);
+                    const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
+                    safetyLimiter_.setMode(mode);
+                    safetyLimiter_.setCeilingDb(extSettings_.rt.limiterCeilingDb);
+                    safetyLimiter_.setMasterVolumeDb(extSettings_.rt.masterVolumeDb);
+                    restoredLat = suite::SafetyLimiter::latencyForMode(mode);
+                    extRestored = true;
                 }
             }
             if (root.hasProperty("editorWidth"))
@@ -1312,6 +1326,8 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
         }
         publishSnapshotLocked();
     }
+    if (extRestored)
+        setLatencySamples(restoredLat);
 
     lastSavedBlock_ = capturePatchStateBlock();
     lastSession_.onExternalStateRestored();
@@ -1320,10 +1336,11 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
 void OpenAmPulseProcessor::applyExtendedSettings(const suite::ExtendedSettings& next) {
     extSettings_ = next;
     rtSettings_.publish(extSettings_.rt);
-    safetyLimiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(extSettings_.rt.limiterMode));
+    const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
+    safetyLimiter_.setMode(mode);
     safetyLimiter_.setCeilingDb(extSettings_.rt.limiterCeilingDb);
     safetyLimiter_.setMasterVolumeDb(extSettings_.rt.masterVolumeDb);
-    setLatencySamples(safetyLimiter_.latencySamples());
+    setLatencySamples(suite::SafetyLimiter::latencyForMode(mode));
     lastSession_.markDirty();
 }
 
