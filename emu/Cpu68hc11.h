@@ -59,6 +59,8 @@ public:
     void setMode(Mode m) { mode_ = m; }
     Mode mode() const { return mode_; }
     void setCallbacks(BusCallbacks cb) { cb_ = std::move(cb); }
+    void setFastRom(const uint8_t* rom32k) noexcept { fastRom_ = rom32k; }
+    void setFastDac(uint16_t* dac16) noexcept { fastDac_ = dac16; }
 
     void reset(bool preserveEeprom = true);
 
@@ -222,6 +224,8 @@ private:
     uint8_t config_ = 0x0F;
 
     BusCallbacks cb_;
+    const uint8_t* fastRom_ = nullptr;
+    uint16_t* fastDac_ = nullptr;
 
     // Internal register read/write
     uint8_t readReg(uint8_t offset);

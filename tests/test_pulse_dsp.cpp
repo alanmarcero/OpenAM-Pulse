@@ -153,6 +153,20 @@ static void testSelfOscillationAndTracking() {
         if (!std::isfinite(y) || std::abs(y) > 20.0) extOk = false;
     }
     CHECK(extOk, "Moog ladder stays finite and bounded under extreme overdrive and negative k");
+
+    // fastTanh & fastTan accuracy regressions
+    double maxTanhErr = 0.0;
+    for (int i = -2500; i <= 2500; ++i) {
+        double x = double(i) * 0.01;
+        maxTanhErr = std::max(maxTanhErr, std::abs(MoogLadderFilter::fastTanh(x) - std::tanh(x)));
+    }
+    double maxTanErr = 0.0;
+    for (int i = 0; i <= 1320; ++i) {
+        double w = double(i) * 0.001;
+        maxTanErr = std::max(maxTanErr, std::abs(MoogLadderFilter::fastTan(w) - std::tan(w)));
+    }
+    std::printf("  fastTanh maxErr=%.3e  fastTan maxErr=%.3e\n", maxTanhErr, maxTanErr);
+    CHECK(maxTanhErr < 5e-9 && maxTanErr < 1e-9, "fastTanh/fastTan match std::tanh/std::tan within tolerance");
 }
 
 int main() {
