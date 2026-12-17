@@ -1141,10 +1141,11 @@ uint32_t Cpu68hc11::execBase(uint8_t op) {
             } else {
                 uint32_t num = uint32_t(d()) << 16;
                 if (ix_ <= d()) {
+                    const uint16_t den = ix_;
                     setFlag(CCR_V, true);
                     setFlag(CCR_C, false);
-                    ix_ = uint16_t((num / ix_) & 0xFFFF);
-                    setD(uint16_t(num % ix_));
+                    ix_ = uint16_t((num / den) & 0xFFFF);
+                    setD(uint16_t(num % den));
                     setFlag(CCR_Z, ix_ == 0);
                 } else {
                     uint16_t q = uint16_t(num / ix_);
