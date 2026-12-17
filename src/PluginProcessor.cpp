@@ -249,6 +249,27 @@ void OpenAmPulseProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
 void OpenAmPulseProcessor::releaseResources() {}
 
+void OpenAmPulseProcessor::reset() {
+    std::lock_guard<std::mutex> lock(hwMutex_);
+    const uint8_t ch = pulseparams::activeChannelZeroBased(globals_.midiChannel);
+    for (int n = 0; n < 128; ++n) {
+        if (heldNotes_[static_cast<size_t>(n)]) {
+            const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(n), 0u };
+            board_.queueMidiMessage(off, 3);
+            heldNotes_[static_cast<size_t>(n)] = false;
+        }
+    }
+    const uint8_t cc64[3]  = { static_cast<uint8_t>(0xB0u | ch), 64u, 0u };
+    const uint8_t cc123[3] = { static_cast<uint8_t>(0xB0u | ch), 123u, 0u };
+    const uint8_t cc120[3] = { static_cast<uint8_t>(0xB0u | ch), 120u, 0u };
+    board_.queueMidiMessage(cc64, 3);
+    board_.queueMidiMessage(cc123, 3);
+    board_.queueMidiMessage(cc120, 3);
+    midiOutFramer_.reset();
+    safetyLimiter_.reset();
+    postFx_.reset();
+}
+
 bool OpenAmPulseProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
     const auto& out = layouts.getMainOutputChannelSet();
     if (out != juce::AudioChannelSet::stereo() && out != juce::AudioChannelSet::mono())

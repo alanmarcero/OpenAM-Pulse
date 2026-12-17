@@ -288,14 +288,20 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
     float blockPeakR = 0.0f;
 
     for (int i = 0; i < numSamples; ++i) {
-        // Step Dual-68HC11E1 CPUs by exact number of 3.000 MHz E-clock cycles for this audio sample
+        // Step Dual-68HC11E1 CPUs by exact 3.000 MHz E-clock cycles, carrying actual instruction overshoot debt
+        // so DCO timer periods never drift sharp (+50c at 44.1 kHz, +107c at 96 kHz, +208c at 192 kHz).
         cycleFracAccum_ += cyclesPerSample_;
-        uint32_t stepCycles = static_cast<uint32_t>(cycleFracAccum_);
-        cycleFracAccum_ -= double(stepCycles);
+        const uint32_t stepCycles = (cycleFracAccum_ >= 1.0) ? static_cast<uint32_t>(cycleFracAccum_) : 0u;
 
-        uint64_t sampleStartCycle = board.slaveCycles();
+        const uint64_t sampleStartCycle = board.slaveCycles();
         board.clearTimerEvents();
-        board.runCycles(stepCycles);
+        uint64_t masterRan = 0;
+        if (stepCycles > 0u) {
+            const uint64_t masterBefore = board.masterCycles();
+            board.runCycles(stepCycles);
+            masterRan = board.masterCycles() - masterBefore;
+            cycleFracAccum_ -= double(masterRan);
+        }
 
         // Ingest all Slave OC1..OC5 hardware timer edges from this sample window
         double blep1Now = 0.0, blep1Next = 0.0;
@@ -319,7 +325,7 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
 
         // Timeout silence detection if Slave disables timers (e.g. OSC 3 = OFF or Filter Calibration mode)
         for (int k = 0; k < 3; ++k) {
-            osc_[k].silentCycles += stepCycles;
+            osc_[k].silentCycles += masterRan;
             if (osc_[k].silentCycles > 450000) { // > 150 ms without edge -> osc halted
                 osc_[k].active = false;
             }
