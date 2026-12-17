@@ -67,16 +67,16 @@ private:
         return 0.0;
     }
 
-    // 2nd-order PolyBLAMP slope-discontinuity residual (for crisp alias-free triangle peaks)
+    // 2nd-order PolyBLAMP residual for a UNIT (+1) slope discontinuity (triangle peaks multiply by +/-8)
     static inline double polyBlamp2(double t, double dt) {
         if (dt <= 1.0e-7) return 0.0;
         if (t < dt) {
             double x = t / dt - 1.0;
-            return -(x * x * x) * (dt / 3.0);
+            return -(x * x * x) * (dt / 6.0);
         }
         if (t > 1.0 - dt) {
             double x = (t - 1.0) / dt + 1.0;
-            return (x * x * x) * (dt / 3.0);
+            return (x * x * x) * (dt / 6.0);
         }
         return 0.0;
     }
@@ -120,6 +120,8 @@ private:
         inline double step(double target, double alpha) {
             y1 += alpha * (target - y1);
             y2 += alpha * (y1 - y2);
+            if (y1 > -1e-24 && y1 < 1e-24) y1 = 0.0;
+            if (y2 > -1e-24 && y2 < 1e-24) y2 = 0.0;
             return y2;
         }
     };
@@ -135,9 +137,13 @@ private:
     std::array<ShFilter, 12> shDac_;
     MoogLadderFilter vcf_;
 
-    // Analog avalanche noise state + subtle pink-tilt filter
+    // Analog avalanche noise state + SR-invariant lowpass/gain
     uint32_t noiseState_ = 0x9E3779B9u;
     double noiseLp_ = 0.0;
+    double noiseAlpha_ = 0.79;
+    double noiseGain_ = 1.15;
+    double cachedCutDac_ = -1.0;
+    double cachedResDac_ = -1.0;
 
     // Output AC-coupling DC blockers (L/R)
     double outDcX_[2]{ 0.0, 0.0 };
@@ -160,7 +166,7 @@ private:
                           bool& osc1Reset, bool& osc2Reset, bool& osc3Reset,
                           double& osc1ResetFrac, double& osc2ResetFrac, double& osc3ResetFrac);
 
-    double synthesizeOsc(int idx, uint8_t waveCode, double blepNow, double blepNext,
+    double synthesizeOsc(int idx, uint8_t waveCode, double prevPulseState, double blepNow, double blepNext,
                          bool didReset, double resetFrac, double osc3ForCrossMod);
 };
 

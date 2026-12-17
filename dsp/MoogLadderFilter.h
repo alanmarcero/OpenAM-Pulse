@@ -32,9 +32,10 @@ public:
 
     void reset() {
         for (int i = 0; i < 4; ++i) {
-            s_[i] = 0.0;
+            d_[i] = 0.0;
             y_[i] = 0.0;
         }
+        prevIn_ = 0.0;
         prevOut_ = 0.0;
         rngState_ = 0x12345678u;
     }
@@ -66,19 +67,27 @@ public:
     // Process one audio sample at base sample rate.
     // Returns filtered output; sets `fallingZeroCross` true if output crossed from >=0 to <0 (for IC1 calibration).
     double process(double input, double cutoffHz, double kRes, bool& fallingZeroCross) {
-        // Adaptive oversampling: 2x normally, 4x for high cutoff / high resonance (always smooth & clickless)
+        // Adaptive oversampling: 2x normally, 4x for high cutoff / high resonance.
+        // Derivative-state TPT (storing d_[i] instead of g*d_[i]) makes 2x <-> 4x transitions clickless.
         const int os = (cutoffHz > 4200.0 || kRes > 3.5) ? 4 : 2;
         const double osSr = sampleRate_ * double(os);
-        const double fc = std::min(cutoffHz, osSr * 0.42);
+        const double fc = std::clamp(cutoffHz, 10.0, osSr * 0.42);
+        const double k = std::max(0.0, kRes);
         const double g = std::tan(kPi * fc / osSr);
 
+        const double prevIn = prevIn_;
+        prevIn_ = input;
+        const double invOs = (os == 4) ? 0.25 : 0.5;
+        const double dIn = (input - prevIn) * invOs;
+
         // Authentic analog thermal noise floor (~-114 dBFS) to organically seed self-oscillation
-        double out = 0.0;
-        for (int n = 0; n < os; ++n) {
+        double outSum = 0.0;
+        for (int n = 1; n <= os; ++n) {
             rngState_ = rngState_ * 1664525u + 1013904223u;
             double thermalNoise = (double(int32_t(rngState_)) * (1.0 / 2147483648.0)) * 2.0e-6;
-            out = stepLadderStage(input + thermalNoise, g, kRes);
+            outSum += stepLadderStage(prevIn + dIn * double(n) + thermalNoise, g, k);
         }
+        const double out = outSum * invOs;
 
         fallingZeroCross = (prevOut_ >= 0.0 && out < 0.0);
         prevOut_ = out;
@@ -95,85 +104,82 @@ private:
     // Input/feedback differential pair (CA3046 matched pair): tight 2*V_T saturation with subtle
     // quiescent-zeroed emitter mismatch asymmetry (f(0) = 0.0 exactly, authentic 2nd-harmonic warmth).
     static constexpr double kBiasDelta = 0.025;
-    static inline double satPair(double x) {
-        return std::tanh(x + kBiasDelta) - 0.02499479264; // tanh(0.025)
-    }
-    static inline double dSatPair(double x) {
+    static constexpr double kTanhBias = 0.024994792968393824; // tanh(0.025)
+    static inline void satPairAndDeriv(double x, double& val, double& deriv) {
         double t = std::tanh(x + kBiasDelta);
-        return 1.0 - t * t;
+        val = t - kTanhBias;
+        deriv = 1.0 - t * t;
+    }
+    static inline double satPair(double x) {
+        return std::tanh(x + kBiasDelta) - kTanhBias;
     }
 
     // Internal ladder transistor stages: wider effective linear headroom relative to input diff pair
     // so self-oscillation amplitude is governed by the input pair without detuning the 4 ladder poles!
     static constexpr double kStageHeadroom = 4.0;
     static constexpr double kInvStageHeadroom = 1.0 / kStageHeadroom;
+    static inline void satStageAndDeriv(double x, double& val, double& deriv) {
+        double t = std::tanh(x * kInvStageHeadroom);
+        val = kStageHeadroom * t;
+        deriv = 1.0 - t * t;
+    }
     static inline double satStage(double x) {
         return kStageHeadroom * std::tanh(x * kInvStageHeadroom);
     }
-    static inline double dSatStage(double x) {
-        double t = std::tanh(x * kInvStageHeadroom);
-        return 1.0 - t * t;
-    }
 
-    // Solve implicit 4-pole nonlinear transistor ladder via 3-iteration Newton-Raphson on TPT state:
-    //   y0 = s0 + g * (satPair(u) - satStage(y0)),   u = in - k * y3
-    //   y1 = s1 + g * (satStage(y0) - satStage(y1))
-    //   y2 = s2 + g * (satStage(y1) - satStage(y2))
-    //   y3 = s3 + g * (satStage(y2) - satStage(y3))
-    // Note: The 4x4 Jacobian is lower-bidiagonal + single top-right feedback term (k * g * dSatPair(u)),
-    // which solves in closed form in O(1) without any matrix inversion!
+    // Solve implicit 4-pole nonlinear transistor ladder via up to 3-iteration Newton-Raphson
+    // on time-varying-exact derivative-state TPT:
+    //   s_i = y_i_prev + g * d_i_prev  (using CURRENT g so 2x <-> 4x transitions are clickless!)
     double stepLadderStage(double in, double g, double k) {
-        // Initial guess from previous sample outputs
+        const double s0 = y_[0] + g * d_[0];
+        const double s1 = y_[1] + g * d_[1];
+        const double s2 = y_[2] + g * d_[2];
+        const double s3 = y_[3] + g * d_[3];
+
         double y0 = y_[0], y1 = y_[1], y2 = y_[2], y3 = y_[3];
 
-        // Scale to transistor thermal headroom (2*V_T normalized = 1.0)
         constexpr double kLadderScale = 0.90;
         constexpr double kInvScale = 1.0 / kLadderScale;
         const double xIn = in * kLadderScale;
 
+        double su = 0.0, t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
+        bool converged = false;
         for (int iter = 0; iter < 3; ++iter) {
             double u = xIn - k * y3;
-            double su = satPair(u);
-            double dsu = dSatPair(u);
+            double dsu, dt0, dt1, dt2, dt3;
+            satPairAndDeriv(u, su, dsu);
+            satStageAndDeriv(y0, t0, dt0);
+            satStageAndDeriv(y1, t1, dt1);
+            satStageAndDeriv(y2, t2, dt2);
+            satStageAndDeriv(y3, t3, dt3);
 
-            double t0 = satStage(y0), dt0 = dSatStage(y0);
-            double t1 = satStage(y1), dt1 = dSatStage(y1);
-            double t2 = satStage(y2), dt2 = dSatStage(y2);
-            double t3 = satStage(y3), dt3 = dSatStage(y3);
+            double f0 = y0 - s0 - g * (su - t0);
+            double f1 = y1 - s1 - g * (t0 - t1);
+            double f2 = y2 - s2 - g * (t1 - t2);
+            double f3 = y3 - s3 - g * (t2 - t3);
+            if (std::abs(f0) + std::abs(f1) + std::abs(f2) + std::abs(f3) < 1e-10) {
+                converged = true;
+                break;
+            }
 
-            // Residuals F(y) = y - s - g*(prev - curr) = 0
-            double f0 = y0 - s_[0] - g * (su - t0);
-            double f1 = y1 - s_[1] - g * (t0 - t1);
-            double f2 = y2 - s_[2] - g * (t1 - t2);
-            double f3 = y3 - s_[3] - g * (t2 - t3);
-
-            // Diagonal terms a_i = 1 + g * dt_i
             double a0 = 1.0 + g * dt0;
             double a1 = 1.0 + g * dt1;
             double a2 = 1.0 + g * dt2;
             double a3 = 1.0 + g * dt3;
 
-            // Subdiagonal couplings b_i = g * dt_{i-1}
             double b1 = g * dt0;
             double b2 = g * dt1;
             double b3 = g * dt2;
-
-            // Top-right feedback coupling c0 = g * k * dsu
             double c0 = g * k * dsu;
 
-            // Exact closed-form solve of:
-            //   a0*d0 + c0*d3 = -f0
-            //   -b1*d0 + a1*d1 = -f1
-            //   -b2*d1 + a2*d2 = -f2
-            //   -b3*d2 + a3*d3 = -f3
             double g1 = b1 / a0;
             double g2 = b2 / a1;
             double g3 = b3 / a2;
 
-            double chainGain = g1 * g2 * g3; // d3 coeff from d0
+            double chainGain = g1 * g2 * g3;
             double rhs3 = -f3 + g3 * (-f2 + g2 * (-f1 + g1 * (-f0)));
             double denom = a3 + c0 * chainGain;
-            double d3 = rhs3 / denom;
+            double d3 = rhs3 / (denom > 1e-12 ? denom : 1e-12);
             double d0 = (-f0 - c0 * d3) / a0;
             double d1 = (-f1 + b1 * d0) / a1;
             double d2 = (-f2 + b2 * d1) / a2;
@@ -184,31 +190,34 @@ private:
             y3 += d3;
         }
 
-        // Update trapezoidal integrator states: s_i_new = 2*y_i - s_i
-        // Compute exact final derivatives for clean TPT state update
-        double u = xIn - k * y3;
-        double su = satPair(u);
-        double t0 = satStage(y0);
-        double t1 = satStage(y1);
-        double t2 = satStage(y2);
-        double t3 = satStage(y3);
+        if (!converged) {
+            su = satPair(xIn - k * y3);
+            t0 = satStage(y0);
+            t1 = satStage(y1);
+            t2 = satStage(y2);
+            t3 = satStage(y3);
+        }
 
-        s_[0] = y0 + g * (su - t0);
-        s_[1] = y1 + g * (t0 - t1);
-        s_[2] = y2 + g * (t1 - t2);
-        s_[3] = y3 + g * (t2 - t3);
-
+        d_[0] = su - t0;
+        d_[1] = t0 - t1;
+        d_[2] = t1 - t2;
+        d_[3] = t2 - t3;
         y_[0] = y0;
         y_[1] = y1;
         y_[2] = y2;
         y_[3] = y3;
+        for (int i = 0; i < 4; ++i) {
+            if (std::abs(d_[i]) < 1e-24) d_[i] = 0.0;
+            if (std::abs(y_[i]) < 1e-24) y_[i] = 0.0;
+        }
 
         return y3 * kInvScale;
     }
 
     double sampleRate_ = 48000.0;
-    double s_[4]{};
+    double d_[4]{};
     double y_[4]{};
+    double prevIn_ = 0.0;
     double prevOut_ = 0.0;
     uint32_t rngState_ = 0x12345678u;
 };
