@@ -49,6 +49,10 @@ void PulseAnalogEngine::setSampleRate(double sr) {
     shFastAlpha_ = 1.0 - std::exp(-1.0 / (fastTau * sampleRate_));
     // AC coupling highpass (~10 Hz)
     dcAlpha_ = std::exp(-2.0 * MoogLadderFilter::kPi * 10.0 / sampleRate_);
+    // Sample-rate-invariant analog avalanche noise shaping (~12 kHz 1-pole + constant passband RMS)
+    double noiseFc = std::min(12000.0, sampleRate_ * 0.42);
+    noiseAlpha_ = 1.0 - std::exp(-2.0 * MoogLadderFilter::kPi * noiseFc / sampleRate_);
+    noiseGain_ = 1.15 * std::sqrt(sampleRate_ / 48000.0);
     vcf_.setSampleRate(sampleRate_);
     reset();
 }
@@ -58,7 +62,10 @@ void PulseAnalogEngine::reset() {
     for (auto& o : osc_) o.reset();
     for (auto& f : shDac_) f.reset(0.0);
     vcf_.reset();
+    noiseState_ = 0x9E3779B9u;
     noiseLp_ = 0.0;
+    cachedCutDac_ = -1.0;
+    cachedResDac_ = -1.0;
     outDcX_[0] = outDcX_[1] = 0.0;
     outDcY_[0] = outDcY_[1] = 0.0;
     scopeL_.fill(0.0f);
@@ -164,7 +171,7 @@ void PulseAnalogEngine::ingestTimerEvent(
     }
 }
 
-double PulseAnalogEngine::synthesizeOsc(int idx, uint8_t waveCode, double blepNow, double blepNext,
+double PulseAnalogEngine::synthesizeOsc(int idx, uint8_t waveCode, double prevPulseState, double blepNow, double blepNext,
                                         bool didReset, double resetFrac, double osc3ForCrossMod) {
     auto& o = osc_[idx];
     if (!o.active) {
@@ -172,23 +179,18 @@ double PulseAnalogEngine::synthesizeOsc(int idx, uint8_t waveCode, double blepNo
         return 0.0;
     }
 
-    double prevPhase = o.phase;
-    double inc = std::clamp(o.phaseInc, 0.0, 0.48);
+    // Causal 1-sample-aligned PolyBLEP: naive output is sampled at start of interval (t = n),
+    // matching addStepBlep's (+0.5*(1-frac)^2 before edge -> now, -0.5*frac^2 after edge -> next).
+    const double prevPhase = o.phase;
+    const double inc = std::clamp(o.phaseInc, 0.0, 0.48);
 
-    // Advance ramp phase, honoring exact hardware timer reset edges (including Hard Sync!)
-    double sawBlepNow = 0.0;
-    double sawBlepNext = 0.0;
+    double phaseAtReset = prevPhase;
     if (didReset) {
-        // Compute phase right before the hardware reset edge for exact step amplitude (essential for Hard Sync!)
-        double phaseAtReset = std::clamp(prevPhase + inc * resetFrac, 0.0, 1.0);
-        // Sawtooth jumps from (2*phaseAtReset - 1) down to -1.0 -> stepAmp = -2.0 * phaseAtReset
-        addStepBlep(resetFrac, -2.0 * phaseAtReset, sawBlepNow, sawBlepNext);
-        // Set phase at end of sample interval (1.0 - resetFrac after reset)
+        phaseAtReset = std::clamp(prevPhase + inc * resetFrac, 0.0, 1.0);
         o.phase = std::min(0.999999, inc * (1.0 - resetFrac));
     } else {
         o.phase = prevPhase + inc;
         if (o.phase >= 1.0) {
-            // Soft clamp while waiting for next hardware timer tick (prevents runaway if period lengthened)
             o.phase = 0.999999;
         }
     }
@@ -220,27 +222,37 @@ double PulseAnalogEngine::synthesizeOsc(int idx, uint8_t waveCode, double blepNo
     }
 
     if (isPulse) {
-        raw = o.pulseState + o.blepAccum + blepNow;
+        raw = prevPulseState + o.blepAccum + blepNow;
         o.blepAccum = blepNext;
     } else if (isSaw) {
         // Slight analog ramp capacitor curvature (~3% bowed RC ramp characteristic of analog DCOs)
-        double p = o.phase;
-        double bowed = p + 0.03 * p * (1.0 - p);
+        double bowed = prevPhase + 0.03 * prevPhase * (1.0 - prevPhase);
+        double sawBlepNow = 0.0, sawBlepNext = 0.0;
+        if (didReset) {
+            double bowedReset = phaseAtReset + 0.03 * phaseAtReset * (1.0 - phaseAtReset);
+            addStepBlep(resetFrac, -2.0 * bowedReset, sawBlepNow, sawBlepNext);
+        }
         raw = (2.0 * bowed - 1.0) + o.blepAccum + sawBlepNow;
         o.blepAccum = sawBlepNext;
     } else if (isTri) {
         // Folded analog ramp -> triangle with PolyBLAMP2 slope anti-aliasing at both peaks
-        double p = o.phase;
-        double tri = (p < 0.5) ? (4.0 * p - 1.0) : (3.0 - 4.0 * p);
-        // Band-limit the +8 and -8 slope corners at p=0 and p=0.5
-        tri += 8.0 * polyBlamp2(p, inc);
-        double pHalf = (p >= 0.5) ? (p - 0.5) : (p + 0.5);
+        double tri = (prevPhase < 0.5) ? (4.0 * prevPhase - 1.0) : (3.0 - 4.0 * prevPhase);
+        tri += 8.0 * polyBlamp2(prevPhase, inc);
+        double pHalf = (prevPhase >= 0.5) ? (prevPhase - 0.5) : (prevPhase + 0.5);
         tri -= 8.0 * polyBlamp2(pHalf, inc);
-        raw = tri;
-        o.blepAccum = 0.0;
+        double triBlepNow = 0.0, triBlepNext = 0.0;
+        if (didReset && phaseAtReset < 0.999) {
+            double triAtReset = (phaseAtReset < 0.5) ? (4.0 * phaseAtReset - 1.0) : (3.0 - 4.0 * phaseAtReset);
+            addStepBlep(resetFrac, -1.0 - triAtReset, triBlepNow, triBlepNext);
+        }
+        raw = tri + o.blepAccum + triBlepNow;
+        o.blepAccum = triBlepNext;
     } else if (isCrossMod) {
-        // OSC 2 Cross-Modulation (Waldorf Pulse CrS): analog switch modulates OSC 2 saw/pulse with OSC 3!
-        double osc2Base = (2.0 * o.phase - 1.0) + o.blepAccum + sawBlepNow;
+        double sawBlepNow = 0.0, sawBlepNext = 0.0;
+        if (didReset) {
+            addStepBlep(resetFrac, -2.0 * phaseAtReset, sawBlepNow, sawBlepNext);
+        }
+        double osc2Base = (2.0 * prevPhase - 1.0) + o.blepAccum + sawBlepNow;
         o.blepAccum = sawBlepNext;
         raw = osc2Base * osc3ForCrossMod * 1.15;
     } else {
@@ -250,6 +262,7 @@ double PulseAnalogEngine::synthesizeOsc(int idx, uint8_t waveCode, double blepNo
 
     // Authentic analog AC-coupling capacitor (~10 Hz HPF — removes DC shift from extreme PWM!)
     double ac = raw - o.dcPrevX + dcAlpha_ * o.dcPrevY;
+    if (std::abs(ac) < 1e-24) ac = 0.0;
     o.dcPrevX = raw;
     o.dcPrevY = ac;
     return ac;
@@ -261,6 +274,7 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
                                     int numSamples,
                                     const float* extInL,
                                     const float* extInR) {
+    if (numSamples <= 0 || !outL || !outR) return;
     if (!board.isRomLoaded()) {
         for (int i = 0; i < numSamples; ++i) {
             outL[i] = 0.0f;
@@ -290,6 +304,11 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
         bool r1 = false, r2 = false, r3 = false;
         double rf1 = 0.0, rf2 = 0.0, rf3 = 0.0;
 
+        // Capture pulse states at start of sample interval (t = n) for causal PolyBLEP alignment
+        const double prevPulse0 = osc_[0].pulseState;
+        const double prevPulse1 = osc_[1].pulseState;
+        const double prevPulse2 = osc_[2].pulseState;
+
         for (const auto& ev : board.timerEvents()) {
             ingestTimerEvent(ev, sampleStartCycle, invCps,
                              blep1Now, blep1Next,
@@ -313,16 +332,16 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
         uint8_t w3 = board.slaveOscDisabled() ? 0 : uint8_t((pb >> 4) & 0x03);
 
         // Synthesize OSC 3 first so OSC 2 Cross-Mod (CrS) can use OSC 3's live analog output!
-        double s3 = synthesizeOsc(2, w3, blep3Now, blep3Next, r3, rf3, 0.0);
-        double s1 = synthesizeOsc(0, w1, blep1Now, blep1Next, r1, rf1, 0.0);
-        double s2 = synthesizeOsc(1, w2, blep2Now, blep2Next, r2, rf2, s3);
+        double s3 = synthesizeOsc(2, w3, prevPulse2, blep3Now, blep3Next, r3, rf3, 0.0);
+        double s1 = synthesizeOsc(0, w1, prevPulse0, blep1Now, blep1Next, r1, rf1, 0.0);
+        double s2 = synthesizeOsc(1, w2, prevPulse1, blep2Now, blep2Next, r2, rf2, s3);
 
         // Sample-rate-invariant analog transistor avalanche noise (white + subtle warm rolloff)
         noiseState_ = noiseState_ * 1664525u + 1013904223u;
         double white = double(int32_t(noiseState_)) * (1.0 / 2147483648.0);
-        double noiseAlpha = std::min(1.0, 2.0 * MoogLadderFilter::kPi * 12000.0 / sampleRate_);
-        noiseLp_ += noiseAlpha * (white - noiseLp_);
-        double sNoise = noiseLp_ * 1.15;
+        noiseLp_ += noiseAlpha_ * (white - noiseLp_);
+        if (std::abs(noiseLp_) < 1e-24) noiseLp_ = 0.0;
+        double sNoise = noiseLp_ * noiseGain_;
 
         // Smooth live 12-bit Master Sample-and-Hold DACs ($4000..$400B)
         const auto& dac = board.dac12();
@@ -353,10 +372,16 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
         double mixDriven = std::tanh(mix * 1.15) * 0.92;
 
         // 24 dB/oct Discrete Moog-Source Transistor Ladder VCF
-        double cutoffHz = MoogLadderFilter::cutoffDacToHz(cutDac);
-        double resK     = MoogLadderFilter::resonanceDacToK(resDac);
-        lastCutoffHz_ = cutoffHz;
-        lastResK_ = resK;
+        if (std::abs(cutDac - cachedCutDac_) > 1e-6) {
+            cachedCutDac_ = cutDac;
+            lastCutoffHz_ = MoogLadderFilter::cutoffDacToHz(cutDac);
+        }
+        if (std::abs(resDac - cachedResDac_) > 1e-6) {
+            cachedResDac_ = resDac;
+            lastResK_ = MoogLadderFilter::resonanceDacToK(resDac);
+        }
+        double cutoffHz = lastCutoffHz_;
+        double resK     = lastResK_;
 
         bool vcfFallingZero = false;
         double filtered = vcf_.process(mixDriven, cutoffHz, resK, vcfFallingZero);
@@ -376,8 +401,10 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
 
         // Output AC-coupling DC blocker (~10 Hz)
         double dcL = yL - outDcX_[0] + dcAlpha_ * outDcY_[0];
+        if (std::abs(dcL) < 1e-24) dcL = 0.0;
         outDcX_[0] = yL; outDcY_[0] = dcL;
         double dcR = yR - outDcX_[1] + dcAlpha_ * outDcY_[1];
+        if (std::abs(dcR) < 1e-24) dcR = 0.0;
         outDcX_[1] = yR; outDcY_[1] = dcR;
 
         float fL = static_cast<float>(dcL);

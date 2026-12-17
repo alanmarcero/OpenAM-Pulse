@@ -124,6 +124,35 @@ static void testSelfOscillationAndTracking() {
     double quietDb = 20.0 * std::log10(std::max(1.0e-12, quietPeak));
     std::printf("  Sub-oscillation noise floor (DAC=3000, k=%.2f): %.1f dBFS\n", kSub, quietDb);
     CHECK(quietDb < -85.0, "Zero false self-oscillation below resonance threshold");
+
+    // Clickless 2x <-> 4x oversampling crossover at 4200 Hz (derivative-state TPT)
+    MoogLadderFilter fStay, fCross;
+    fStay.setSampleRate(48000.0);
+    fCross.setSampleRate(48000.0);
+    for (int i = 0; i < 500; ++i) {
+        double x = 0.8 * std::sin(0.5 * i);
+        (void)fStay.process(x, 4199.0, 3.4);
+        (void)fCross.process(x, 4199.0, 3.4);
+    }
+    double maxDiff = 0.0;
+    for (int i = 500; i < 516; ++i) {
+        double x = 0.8 * std::sin(0.5 * i);
+        double ys = fStay.process(x, 4199.0, 3.4);
+        double yc = fCross.process(x, 4201.0, 3.4);
+        maxDiff = std::max(maxDiff, std::abs(yc - ys));
+    }
+    std::printf("  2x->4x crossing 4199->4201 Hz (k=3.4) max |yCross-yStay| over 16 smp = %.4f\n", maxDiff);
+    CHECK(maxDiff < 0.025, "Moog ladder 2x->4x transition at 4200 Hz stays tightly continuous vs 2x");
+
+    // Extreme overdrive & negative resonance guard
+    MoogLadderFilter fExt;
+    fExt.setSampleRate(48000.0);
+    bool extOk = true;
+    for (int i = 0; i < 2000; ++i) {
+        double y = fExt.process((i & 1) ? 100.0 : -100.0, 18000.0, (i < 100) ? -2.0 : 5.0);
+        if (!std::isfinite(y) || std::abs(y) > 20.0) extOk = false;
+    }
+    CHECK(extOk, "Moog ladder stays finite and bounded under extreme overdrive and negative k");
 }
 
 int main() {
