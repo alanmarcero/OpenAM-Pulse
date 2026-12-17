@@ -168,6 +168,21 @@ static void testRomFullAudioAndFeatures(const std::string& romPath, const char* 
     std::printf("  Warm reboot with saved NVRAM: %d in %.1f ms wall (%.1fM E-cyc)\n",
                 warmOk, warmMs, double(board2.masterCycles()) / 1e6);
     CHECK(warmOk, "Warm reboot with saved NVRAM succeeds");
+
+    // 6. Regression: exact 3.000 MHz E-clock rate across 44.1 / 48 / 96 kHz (no per-sample overshoot drift)
+    for (double sr : { 44100.0, 48000.0, 96000.0 }) {
+        engine.setSampleRate(sr);
+        const int nFrames = int(sr * 0.25);
+        const size_t nf = static_cast<size_t>(nFrames);
+        std::vector<float> l(nf), r(nf);
+        const uint64_t c0 = board.masterCycles();
+        for (int off = 0; off < nFrames; off += 128)
+            engine.renderBlock(board, l.data() + off, r.data() + off, std::min(128, nFrames - off));
+        const double ran = double(board.masterCycles() - c0);
+        const double expected = PulseBoard::kEClockHz * double(nFrames) / sr;
+        const double centsErr = 1200.0 * std::log2(ran / expected);
+        CHECK(std::fabs(centsErr) < 0.25, "PulseAnalogEngine E-clock matches sample rate within 0.25 cents");
+    }
 }
 
 int main() {
