@@ -81,6 +81,11 @@ public:
     int getCurrentProgram() override { return currentProgram_.load(std::memory_order_relaxed); }
     void setCurrentProgram(int index) override;
     const juce::String getProgramName(int index) override;
+    static juce::String hardwareProgramName(int index);
+    juce::String getActivePatchDisplayName() const;
+    juce::String activePatchUri() const;
+    int activeBundledSlot() const noexcept { return activeBundledSlot_.load(std::memory_order_relaxed); }
+    void stepPatch(int delta);
     void changeProgramName(int, const juce::String&) override {}
 
     void getStateInformation(juce::MemoryBlock& destData) override;
@@ -233,6 +238,7 @@ private:
     void discoverRoms();
     bool tryReadFile(const juce::File& f, std::vector<uint8_t>& out);
     bool bootSelectedRomLocked(bool preserveNvram);
+    bool loadBundledPatchLocked(int slot, bool syncNow, bool markDirty);
     void pushCmd(const UiCmd& cmd) noexcept;
     void applyParamToHardwareLocked(pulseparams::ParamId id, int rawValue);
     void replayEditBufferToHardwareLocked();
@@ -282,6 +288,8 @@ private:
     int pendingSyncDelaySamples_ = 0;
     int pendingReplayDelaySamples_ = 0;
     bool pendingStateReplay_ = false;
+    bool stateRestored_ = false;
+    uint64_t pendingBundledMask_ = 0;
     int suppressSyncMidiOutSamples_ = 0;
 
     uint8_t virtualActiveRow_ = 5;
@@ -319,6 +327,7 @@ private:
     PendingUiOverlay uiOverlay_{};
 
     std::atomic<int> currentProgram_{ 40 };
+    std::atomic<int> activeBundledSlot_{ -1 };
     std::atomic<bool> editorExpanded_{ true };
     std::atomic<bool> patchDirty_{ false };
     std::atomic<int> savedEditorW_{ 0 };

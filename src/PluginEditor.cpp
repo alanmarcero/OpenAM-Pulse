@@ -57,14 +57,8 @@ OpenAmPulseEditor::OpenAmPulseEditor(OpenAmPulseProcessor& proc)
     };
 
     suite::SuiteToolbar::Callbacks cb;
-    cb.onPrevPatch = [this] {
-        const int cur = processor_.getCurrentProgram();
-        processor_.setCurrentProgram((cur + 99) % 100);
-    };
-    cb.onNextPatch = [this] {
-        const int cur = processor_.getCurrentProgram();
-        processor_.setCurrentProgram((cur + 1) % 100);
-    };
+    cb.onPrevPatch = [this] { processor_.stepPatch(-1); };
+    cb.onNextPatch = [this] { processor_.stepPatch(1); };
     cb.onOpenBrowser = [this] { togglePatchBrowserOverlay(); };
     cb.onUndo = [this] { processor_.performUndo(); };
     cb.onRedo = [this] { processor_.performRedo(); };
@@ -116,6 +110,7 @@ OpenAmPulseEditor::OpenAmPulseEditor(OpenAmPulseProcessor& proc)
     const int initW = (sw >= 800) ? sw : computeFittedWidth(this, pulseui::PulsePanel::kLogicalW, logicalH, pulseui::PulsePanel::kLogicalW);
     applyAspectAndSize(expanded, initW);
 
+    timerCallback();
     startTimerHz(20);
 }
 
@@ -271,7 +266,7 @@ void OpenAmPulseEditor::toggleExtendedSettingsOverlay() {
 void OpenAmPulseEditor::timerCallback() {
     if (!suiteToolbar_) return;
     const auto s = processor_.getUiSnapshot();
-    suiteToolbar_->setPatchDisplay(processor_.getProgramName(s.hw.program), processor_.isPatchDirty());
+    suiteToolbar_->setPatchDisplay(processor_.getActivePatchDisplayName(), processor_.isPatchDirty());
     suiteToolbar_->setUndoState(processor_.canUndo(), processor_.canRedo());
     suiteToolbar_->setAbState(processor_.abActiveSlot());
     const auto& ext = processor_.getExtendedSettings();

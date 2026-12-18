@@ -251,7 +251,8 @@ inline const std::array<ParamSpec, kParamCount>& allParams() {
         { ParamId::VcfEnv1Sens, "env1_amt",    "Cutoff Env 1 Amt",     "ENV 1",   52, 0x42, 0, 127, 80, true,  false, ControlKind::Knob,    ParamFormat::Bipolar64 },
         { ParamId::VcfVeloSens, "vcf_velo",    "Cutoff Velo Sens",     "VELO",    53, 0x43, 0, 127, 64, true,  false, ControlKind::Knob,    ParamFormat::Bipolar64 },
         { ParamId::VcfModAmt,   "vcf_mod_amt", "Cutoff Mod Amount",    "MOD AMT", 55, 0x44, 0, 127, 64, true,  false, ControlKind::Knob,    ParamFormat::Bipolar64 },
-        { ParamId::VcfModSrc,   "vcf_mod_src", "Cutoff Mod Source",    "MOD SRC", 54, 0x45, 0,  15,  0, false, false, ControlKind::Menu,    ParamFormat::ModSrc },
+        // $45:$46 holds the resolved 16-bit mod-source pointer ($BE33 when Off), not the 0..15 index.
+        { ParamId::VcfModSrc,   "vcf_mod_src", "Cutoff Mod Source",    "MOD SRC", 54, kNoRam, 0,  15,  0, false, false, ControlKind::Menu,    ParamFormat::ModSrc },
         // VCA
         { ParamId::Volume,      "volume",   "Amp Volume",         "VOLUME", 57, 0x48, 0, 127, 115, false, false, ControlKind::Knob, ParamFormat::Unipolar127 },
         { ParamId::VcaVeloSens, "vca_velo", "Amp Velo Sens",      "VELO",   58, 0x49, 0, 127,  64, true,  false, ControlKind::Knob, ParamFormat::Bipolar64 },

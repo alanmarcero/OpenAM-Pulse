@@ -37,6 +37,11 @@ juce::StringArray loadBundledPatchNames() {
     return names;
 }
 
+const juce::StringArray& cachedBundledPatchNames() {
+    static const juce::StringArray names = loadBundledPatchNames();
+    return names;
+}
+
 suite::BankRecord buildAlanMBankRecord() {
     suite::BankRecord b;
     b.id = kAlanMBankId;
@@ -45,7 +50,7 @@ suite::BankRecord buildAlanMBankRecord() {
     b.readOnly = true;
     b.originalIndex = 0;
 
-    const auto names = loadBundledPatchNames();
+    const auto& names = cachedBundledPatchNames();
     if (names.size() < kAlanMBankSlots) return b;
 
     b.patches.reserve(static_cast<size_t>(kAlanMBankSlots));
@@ -178,11 +183,33 @@ OpenAmPulseProcessor::OpenAmPulseProcessor()
         publishSnapshotLocked();
     }
 
-    lastSavedBlock_ = capturePatchStateBlock();
-    abSlots_.captureCurrentIntoActive(lastSavedBlock_);
-    undo_.reset(lastSavedBlock_);
     rebuildPatchManagerBanks();
     lastSession_.initialize();
+    if (!stateRestored_) {
+        bool syncedRom = false;
+        std::array<uint8_t, 128> syncedCc{};
+        {
+            std::lock_guard<std::mutex> lock(hwMutex_);
+            syncedRom = loadBundledPatchLocked(0, true, false) && board_.isRomLoaded();
+            if (syncedRom)
+                syncedCc = ccState_;
+            publishSnapshotLocked();
+        }
+        if (syncedRom) {
+            auto suppress = lastSession_.suppressMarkingDirty();
+            for (auto& ap : autoParams_) {
+                const auto& s = pulseparams::spec(ap.paramId);
+                if (s.cc == pulseparams::kNoCc || s.ramOffset >= 0x50) continue;
+                const int val = pulseparams::clampParam(s, int(syncedCc[s.cc]));
+                if (auto* p = apvts_.getParameter(s.apvtsId))
+                    p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(val)));
+                ap.lastSent = val;
+            }
+        }
+        lastSavedBlock_ = capturePatchStateBlock();
+        abSlots_.captureCurrentIntoActive(lastSavedBlock_);
+    }
+    undo_.reset(lastSavedBlock_);
     if (juce::MessageManager::getInstanceWithoutCreating() != nullptr)
         startTimerHz(5);
 }
@@ -280,6 +307,8 @@ bool OpenAmPulseProcessor::bootSelectedRomLocked(bool preserveNvram) {
         hasLastPatchRam_ = true;
         lastSyncedProgram_ = st.program;
         pendingSyncDelaySamples_ = int(sampleRate_ * 0.05);
+        activeBundledSlot_.store(-1, std::memory_order_relaxed);
+        pendingBundledMask_ = 0;
         return true;
     }
 
@@ -366,10 +395,23 @@ void OpenAmPulseProcessor::uiSelectMatrixRow(uint8_t row, bool page2) {
 
 void OpenAmPulseProcessor::uiSelectProgram(int program0to99) {
     const int p = std::clamp(program0to99, 0, 99);
+    activeBundledSlot_.store(-1, std::memory_order_relaxed);
     currentProgram_.store(p, std::memory_order_relaxed);
     UiCmd c; c.type = CmdType::MidiShort; c.bytes[0] = 0xC0; c.bytes[1] = uint8_t(p); c.byteLen = 2; pushCmd(c);
     patchDirty_.store(false, std::memory_order_relaxed);
     lastSession_.markDirty();
+}
+
+void OpenAmPulseProcessor::stepPatch(int delta) {
+    const int slot = activeBundledSlot_.load(std::memory_order_relaxed);
+    if (slot >= 0) {
+        const int next = ((slot + delta) % kAlanMBankSlots + kAlanMBankSlots) % kAlanMBankSlots;
+        std::lock_guard<std::mutex> lock(hwMutex_);
+        loadBundledPatchLocked(next, false, true);
+        return;
+    }
+    const int cur = currentProgram_.load(std::memory_order_relaxed);
+    uiSelectProgram(((cur + delta) % 100 + 100) % 100);
 }
 
 void OpenAmPulseProcessor::uiSendMidiCC(uint8_t cc, uint8_t value0to127) {
@@ -464,6 +506,8 @@ void OpenAmPulseProcessor::uiSwitchFirmware(bool usePulsePlus) {
 }
 
 void OpenAmPulseProcessor::uiReboot(bool factoryReset) {
+    if (factoryReset)
+        activeBundledSlot_.store(-1, std::memory_order_relaxed);
     UiCmd c; c.type = CmdType::Reboot; c.arg1 = factoryReset ? 1 : 0; pushCmd(c);
 }
 
@@ -476,20 +520,65 @@ bool OpenAmPulseProcessor::uiLoadRomFile(const juce::File& file) {
     std::vector<uint8_t> bytes;
     if (!tryReadFile(file, bytes)) return false;
     std::lock_guard<std::mutex> lock(hwMutex_);
+    const bool firstRom = !hasSavedNvram_;
+    const int prevBundled = activeBundledSlot_.load(std::memory_order_relaxed);
     const uint16_t resetVec = uint16_t((uint16_t(bytes[32766]) << 8) | bytes[32767]);
     const bool isPlus = (resetVec == 0x8010);
     if (isPlus) { pulsePlusRomBytes_ = std::move(bytes); pulsePlusRomPath_ = file.getFullPathName(); }
     else        { pulseRomBytes_ = std::move(bytes); pulseRomPath_ = file.getFullPathName(); }
     usingPulsePlus_ = isPlus;
     const bool ok = bootSelectedRomLocked(hasSavedNvram_);
+    if (ok && firstRom && prevBundled >= 0)
+        loadBundledPatchLocked(prevBundled, true, false);
     publishSnapshotLocked();
     if (ok) lastSession_.markDirty();
     return ok;
 }
 
+bool OpenAmPulseProcessor::loadBundledPatchLocked(int slot, bool syncNow, bool markDirty) {
+    const uint8_t* frame = getBundledPatchFrame(slot);
+    if (frame == nullptr) return false;
+
+    if (board_.isRomLoaded() && syncNow) {
+        // Send raw 77-byte SNDP edit-buffer frame directly; avoids EEPROM writes and PulseParams.h's swapped dump map.
+        board_.queueMidiMessage(frame, kPulseDumpBytes);
+        board_.runCycles(150000);
+        board_.clearTimerEvents();
+        engine_.reset();
+        txParser_.reset();
+        midiOutFramer_.reset();
+        const auto st = board_.getState();
+        pulseparams::syncKnownRamToCc(st.patchRam, ccState_);
+        lastPatchRam_ = st.patchRam;
+        hasLastPatchRam_ = true;
+        lastSyncedProgram_ = slot;
+        pendingSyncDelaySamples_ = 0;
+        pendingBundledMask_ = 0;
+    } else if (board_.isRomLoaded()) {
+        const size_t freeBytes = decltype(sysexTxFifo_)::kMask - sysexTxFifo_.sizeApprox();
+        if (kPulseDumpBytes > freeBytes) return false;
+        for (size_t i = 0; i < kPulseDumpBytes; ++i) (void)sysexTxFifo_.push(frame[i]);
+        if (slot != lastSyncedProgram_ || pendingBundledMask_ != 0)
+            pendingBundledMask_ |= (uint64_t{ 1 } << slot);
+        uiRequestHardwareSync();
+    } else {
+        virtualProgram_ = static_cast<uint8_t>(slot);
+    }
+
+    currentProgram_.store(slot, std::memory_order_relaxed);
+    activeBundledSlot_.store(slot, std::memory_order_relaxed);
+    patchDirty_.store(false, std::memory_order_relaxed);
+    if (!syncNow && !board_.isRomLoaded())
+        publishSnapshotLocked();
+    if (markDirty)
+        lastSession_.markDirty();
+    return true;
+}
+
 bool OpenAmPulseProcessor::uiLoadSysexData(const uint8_t* data, size_t len) {
     const size_t freeBytes = decltype(sysexTxFifo_)::kMask - sysexTxFifo_.sizeApprox();
     if (data == nullptr || len < 8 || len > freeBytes) return false;
+    activeBundledSlot_.store(-1, std::memory_order_relaxed);
     for (size_t i = 0; i < len; ++i) (void)sysexTxFifo_.push(data[i]);
     uiRequestHardwareSync();
     patchDirty_.store(true, std::memory_order_relaxed);
@@ -652,6 +741,12 @@ void OpenAmPulseProcessor::processUiCommandsLocked() {
                 const int btnIdx = std::clamp(c.arg1, 0, 3);
                 const bool pressed = (c.arg2 != 0);
                 board_.setButton(static_cast<pulse::PulseBoard::Button>(btnIdx), pressed);
+                if (pressed && !virtualBtnPrev_[btnIdx]
+                    && (btnIdx == pulse::PulseBoard::BtnDown || btnIdx == pulse::PulseBoard::BtnUp)
+                    && !(board_.isRomLoaded() ? board_.getState().shiftPage2 : virtualShiftPage2_)) {
+                    activeBundledSlot_.store(-1, std::memory_order_relaxed);
+                    pendingBundledMask_ = 0;
+                }
                 if (!board_.isRomLoaded() && pressed && !virtualBtnPrev_[btnIdx]) {
                     if (btnIdx == pulse::PulseBoard::BtnDown)  virtualProgram_ = uint8_t((virtualProgram_ + 99) % 100);
                     if (btnIdx == pulse::PulseBoard::BtnUp)    virtualProgram_ = uint8_t((virtualProgram_ + 1) % 100);
@@ -665,6 +760,11 @@ void OpenAmPulseProcessor::processUiCommandsLocked() {
                 const int idx = std::clamp(c.arg1, 0, 3);
                 board_.setButton(static_cast<pulse::PulseBoard::Button>(idx), true);
                 tapReleaseSamples_[idx] = int(sampleRate_ * 0.14);
+                if ((idx == pulse::PulseBoard::BtnDown || idx == pulse::PulseBoard::BtnUp)
+                    && !(board_.isRomLoaded() ? board_.getState().shiftPage2 : virtualShiftPage2_)) {
+                    activeBundledSlot_.store(-1, std::memory_order_relaxed);
+                    pendingBundledMask_ = 0;
+                }
                 if (!board_.isRomLoaded()) {
                     if (idx == pulse::PulseBoard::BtnDown)  virtualProgram_ = uint8_t((virtualProgram_ + 99) % 100);
                     if (idx == pulse::PulseBoard::BtnUp)    virtualProgram_ = uint8_t((virtualProgram_ + 1) % 100);
@@ -704,6 +804,8 @@ void OpenAmPulseProcessor::processUiCommandsLocked() {
                     board_.queueMidiMessage(c.bytes, c.byteLen);
                     if (c.byteLen == 2 && (c.bytes[0] & 0xF0) == 0xC0) {
                         virtualProgram_ = uint8_t(std::clamp<int>(c.bytes[1] & 0x7F, 0, 99));
+                        activeBundledSlot_.store(-1, std::memory_order_relaxed);
+                        pendingBundledMask_ = 0;
                         break;
                     }
                     if (c.byteLen == 3) {
@@ -731,7 +833,7 @@ void OpenAmPulseProcessor::processUiCommandsLocked() {
             }
             case CmdType::Reboot:
                 if (c.arg1 == 0) { board_.saveNvram(savedNvram_.data()); hasSavedNvram_ = true; }
-                else             { hasSavedNvram_ = false; }
+                else             { hasSavedNvram_ = false; activeBundledSlot_.store(-1, std::memory_order_relaxed); pendingBundledMask_ = 0; }
                 bootSelectedRomLocked(c.arg1 == 0);
                 break;
             case CmdType::Panic: {
@@ -907,6 +1009,8 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         if (msg.isProgramChange()) {
             if (rt.ignoreProgramChange) return;
             midiCc_.clearPerformance();
+            activeBundledSlot_.store(-1, std::memory_order_relaxed);
+            pendingBundledMask_ = 0;
             virtualProgram_ = uint8_t(std::clamp(msg.getProgramChangeNumber(), 0, 99));
             board_.queueMidiMessage(raw, size_t(sz));
             return;
@@ -1030,7 +1134,17 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             lastPatchRam_ = st.patchRam;
             if (int(st.program) != lastSyncedProgram_) {
                 lastSyncedProgram_ = int(st.program);
-                if (!pendingStateReplay_) pendingSyncDelaySamples_ = int(sampleRate_ * 0.06);
+                if (!pendingStateReplay_) {
+                    pendingSyncDelaySamples_ = int(sampleRate_ * 0.06);
+                    const int active = activeBundledSlot_.load(std::memory_order_relaxed);
+                    const uint64_t bit = (st.program < kAlanMBankSlots) ? (uint64_t{ 1 } << st.program) : 0;
+                    if (bit != 0 && (pendingBundledMask_ & bit) != 0) {
+                        pendingBundledMask_ = (int(st.program) == active) ? 0 : (pendingBundledMask_ & ~bit);
+                    } else if (active >= 0) {
+                        activeBundledSlot_.store(-1, std::memory_order_relaxed);
+                        pendingBundledMask_ = 0;
+                    }
+                }
             }
         }
     }
@@ -1180,14 +1294,48 @@ suite::HardwareRomInfo OpenAmPulseProcessor::buildHardwareRomInfo() const {
 }
 
 void OpenAmPulseProcessor::setCurrentProgram(int index) {
-    uiSelectProgram(index);
+    const int p = std::clamp(index, 0, 99);
+    if (p < kAlanMBankSlots) {
+        std::lock_guard<std::mutex> lock(hwMutex_);
+        loadBundledPatchLocked(p, false, true);
+        return;
+    }
+    uiSelectProgram(p);
 }
 
-const juce::String OpenAmPulseProcessor::getProgramName(int index) {
+juce::String OpenAmPulseProcessor::hardwareProgramName(int index) {
     const int p = std::clamp(index, 0, 99);
     if (p == 99) return "Prn - Random Generator";
     const juce::String num = (p + 1 < 10) ? ("P0" + juce::String(p + 1)) : ("P" + juce::String(p + 1));
     return num + " - " + juce::String(getFactoryPatchHint(p));
+}
+
+const juce::String OpenAmPulseProcessor::getProgramName(int index) {
+    const int p = std::clamp(index, 0, 99);
+    if (p < kAlanMBankSlots) {
+        const auto& names = cachedBundledPatchNames();
+        if (p < names.size())
+            return "P" + juce::String(p + 1).paddedLeft('0', 2) + " - " + names[p];
+    }
+    return hardwareProgramName(p);
+}
+
+juce::String OpenAmPulseProcessor::getActivePatchDisplayName() const {
+    const int slot = activeBundledSlot_.load(std::memory_order_relaxed);
+    if (slot >= 0 && slot < kAlanMBankSlots) {
+        const auto& names = cachedBundledPatchNames();
+        if (slot < names.size())
+            return "P" + juce::String(slot + 1).paddedLeft('0', 2) + " - " + names[slot];
+    }
+    return hardwareProgramName(currentProgram_.load(std::memory_order_relaxed));
+}
+
+juce::String OpenAmPulseProcessor::activePatchUri() const {
+    const int slot = activeBundledSlot_.load(std::memory_order_relaxed);
+    if (slot >= 0 && slot < kAlanMBankSlots)
+        return juce::String(kAlanMBankId) + "::" + juce::String(slot + 1).paddedLeft('0', 2);
+    const int p = std::clamp(currentProgram_.load(std::memory_order_relaxed), 0, 99);
+    return juce::String((p < 40) ? "hw_user_ram" : "factory_rom") + "::" + juce::String(p + 1).paddedLeft('0', 2);
 }
 
 void OpenAmPulseProcessor::getStateInformation(juce::MemoryBlock& destData) {
@@ -1211,6 +1359,9 @@ void OpenAmPulseProcessor::getStateInformation(juce::MemoryBlock& destData) {
         root.setProperty("usePulsePlus", usingPulsePlus_, nullptr);
         const int curProg = board_.isRomLoaded() ? int(board_.getState().program) : int(virtualProgram_);
         root.setProperty("program", curProg, nullptr);
+        const int bundledSlot = activeBundledSlot_.load(std::memory_order_relaxed);
+        if (bundledSlot >= 0)
+            root.setProperty("activeBundledSlot", bundledSlot, nullptr);
         root.setProperty("editorExpanded", editorExpanded_.load(std::memory_order_relaxed), nullptr);
         root.setProperty("romPath", pulseRomPath_, nullptr);
         root.setProperty("plusRomPath", pulsePlusRomPath_, nullptr);
@@ -1237,6 +1388,7 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
         const bool isLegacyV1 = xml->hasTagName(apvts_.state.getType());
         const auto root = juce::ValueTree::fromXml(*xml);
         if (!root.isValid()) return;
+        stateRestored_ = true;
 
         bool prevLock = false;
         float prevMasterDb = 0.0f;
@@ -1279,6 +1431,9 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
         }
 
         std::lock_guard<std::mutex> lock(hwMutex_);
+        sysexTxFifo_.clear();
+        uiCmdFifo_.clear();
+        pendingBundledMask_ = 0;
         const bool wantPlus = root.getProperty("usePulsePlus", false);
         if (wantPlus && !pulsePlusRomBytes_.empty()) usingPulsePlus_ = true;
         else if (!wantPlus && !pulseRomBytes_.empty()) usingPulsePlus_ = false;
@@ -1329,6 +1484,9 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
         if (root.hasProperty("glbDevId"))
             globals_.deviceId = static_cast<uint8_t>(std::clamp<int>(root.getProperty("glbDevId", 0), 0, 126));
 
+        const int savedBundled = int(root.getProperty("activeBundledSlot", -1));
+        activeBundledSlot_.store((savedBundled >= 0 && savedBundled < kAlanMBankSlots) ? savedBundled : -1,
+                                 std::memory_order_relaxed);
         const int prog = root.getProperty("program", -1);
         const bool hasValidProg = (prog >= 0 && prog < 100);
         if (hasValidProg) {
@@ -1388,6 +1546,8 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
             uiOverlay_.masterAtAudioSeq = 0;
         }
         publishSnapshotLocked();
+        if (hasValidProg)
+            currentProgram_.store(prog, std::memory_order_relaxed);
     }
     if (extRestored)
         setLatencySamples(restoredLat);
@@ -1421,7 +1581,7 @@ void OpenAmPulseProcessor::rebuildPatchManagerBanks() {
             suite::PatchRecord r;
             r.uri = "hw_user_ram::" + juce::String(i + 1).paddedLeft('0', 2);
             r.bankId = b.id; r.bankIndex = 1; r.slotIndex = i;
-            r.name = getProgramName(i);
+            r.name = hardwareProgramName(i);
             r.stdCategory = "Bass";
             r.readOnly = false;
             r.contentHash = suite::fnv1a64(r.uri.toRawUTF8(), r.uri.getNumBytesAsUTF8());
@@ -1486,28 +1646,35 @@ void OpenAmPulseProcessor::rebuildPatchManagerBanks() {
 }
 
 bool OpenAmPulseProcessor::loadPatchRecord(const suite::PatchRecord& rec) {
+    auto recordRecent = [&](const juce::String& uri) {
+        if (wrapperType != wrapperType_Undefined)
+            patchManager_.recordRecent(uri);
+    };
     if (rec.bankId == kAlanMBankId) {
-        const uint8_t* frame = getBundledPatchFrame(rec.slotIndex);
-        if (frame == nullptr) return false;
-        // Send raw 77-byte SNDP frame directly; avoid PulseParams.h's swapped dump map.
-        if (!uiLoadSysexData(frame, kPulseDumpBytes)) return false;
-        patchManager_.recordRecent(rec.uri);
+        bool ok = false;
+        {
+            std::lock_guard<std::mutex> lock(hwMutex_);
+            ok = loadBundledPatchLocked(rec.slotIndex, false, true);
+        }
+        if (!ok) return false;
+        recordRecent(rec.uri);
         return true;
     }
     if (rec.bankId == "hw_user_ram" || rec.bankId == "factory_rom") {
         uiSelectProgram(rec.slotIndex);
-        patchManager_.recordRecent(rec.uri);
+        recordRecent(rec.uri);
         return true;
     }
     if (rec.sourceFile.existsAsFile()) {
         if (rec.sourceFile.hasFileExtension(".syx")) {
-            if (uiLoadSysexFile(rec.sourceFile)) { patchManager_.recordRecent(rec.uri); return true; }
+            if (uiLoadSysexFile(rec.sourceFile)) { recordRecent(rec.uri); return true; }
             return false;
         }
         juce::MemoryBlock mb;
         if (rec.sourceFile.loadFileAsData(mb) && mb.getSize() > 0) {
+            activeBundledSlot_.store(-1, std::memory_order_relaxed);
             applyPatchStateBlock(mb, true);
-            patchManager_.recordRecent(rec.uri);
+            recordRecent(rec.uri);
             return true;
         }
     }
@@ -1538,6 +1705,7 @@ void OpenAmPulseProcessor::revertToSavedPatch() {
 }
 
 void OpenAmPulseProcessor::initPatch() {
+    activeBundledSlot_.store(-1, std::memory_order_relaxed);
     for (const auto& s : pulseparams::allParams())
         uiSetParam(s.id, s.defaultVal);
     patchDirty_.store(true, std::memory_order_relaxed);
