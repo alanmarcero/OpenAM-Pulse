@@ -1,0 +1,40 @@
+BA AlwaysMoog
+BA Bass Sink
+BA CantGetMe
+BA Electro
+BA Fat Soo
+BA Fawxer
+BA For Vintig
+BA ForkMySaw
+BA Game Time
+BA Gassy
+BA Give MeSub
+BA In Sync
+BA Jam On It
+BA Log Sqr
+BA Nnnasty
+BA NULL
+BA PPG Nation
+BA Quiet Fuzz
+BA RunwayGldr
+BA Zapper
+LD AnxiousHrt
+LD Brap
+LD Buzzsaw
+LD Cars
+LD DangerTV
+LD Fahtisaw
+LD Famicom 2
+LD Glass City
+LD Ice Zone
+LD JunonReakt
+LD KrappySpkr
+LD NrstyPulse
+LD Sad Sack
+LD Savant
+LD StarEater
+LD Traunce
+LD Universe
+LD Walken
+PLK MogsSeven
+PLK Wrath

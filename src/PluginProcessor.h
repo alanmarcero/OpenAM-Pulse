@@ -107,6 +107,7 @@ public:
     void uiReboot(bool factoryReset = false);
     void allNotesOff();
     bool uiLoadRomFile(const juce::File& file);
+    bool uiLoadSysexData(const uint8_t* data, size_t len);
     bool uiLoadSysexFile(const juce::File& file);
     bool uiSaveSysexDump(const juce::File& file);
     bool exportNvramBackup(const juce::File& file);
