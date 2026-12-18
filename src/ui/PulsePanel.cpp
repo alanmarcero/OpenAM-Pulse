@@ -638,7 +638,7 @@ void PulsePanel::drawTopHeaderBar(juce::Graphics& g) const {
     g.drawVerticalLine(int(prevR.getX()), pr.getY() + 4.0f, pr.getBottom() - 4.0f);
     g.drawVerticalLine(int(nextR.getX()), pr.getY() + 4.0f, pr.getBottom() - 4.0f);
 
-    const juce::String patchName = proc_.getProgramName(snap_.hw.program)
+    const juce::String patchName = proc_.getActivePatchDisplayName()
         .replace(" - ", juce::String(juce::CharPointer_UTF8("  \xC2\xB7  ")));
     g.setColour(juce::Colour(pal::kSilkWhite));
     g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
@@ -2155,16 +2155,19 @@ void PulsePanel::openEditorParamMenu(int slotIdx) {
 
 void PulsePanel::showPatchBrowserMenu() {
     if (isDestroying_) return;
+    const int bundledSlot = proc_.activeBundledSlot();
     juce::PopupMenu menu;
-    juce::PopupMenu userSub, romSub1, romSub2;
-    for (int i = 0; i < 40; ++i)  userSub.addItem(i + 1, proc_.getProgramName(i), true, snap_.hw.program == i);
-    for (int i = 40; i < 70; ++i) romSub1.addItem(i + 1, proc_.getProgramName(i), true, snap_.hw.program == i);
-    for (int i = 70; i < 99; ++i) romSub2.addItem(i + 1, proc_.getProgramName(i), true, snap_.hw.program == i);
+    juce::PopupMenu alanSub, userSub, romSub1, romSub2;
+    for (int i = 0; i < 40; ++i)  alanSub.addItem(101 + i, proc_.getProgramName(i), true, bundledSlot == i);
+    for (int i = 0; i < 40; ++i)  userSub.addItem(i + 1, OpenAmPulseProcessor::hardwareProgramName(i), true, bundledSlot < 0 && snap_.hw.program == i);
+    for (int i = 40; i < 70; ++i) romSub1.addItem(i + 1, proc_.getProgramName(i), true, bundledSlot < 0 && snap_.hw.program == i);
+    for (int i = 70; i < 99; ++i) romSub2.addItem(i + 1, proc_.getProgramName(i), true, bundledSlot < 0 && snap_.hw.program == i);
+    menu.addSubMenu("Alan M Bank A (P01 - P40)", alanSub);
     menu.addSubMenu("User RAM (P01 - P40)", userSub);
     menu.addSubMenu("Factory ROM (P41 - P70)", romSub1);
     menu.addSubMenu("Factory ROM (P71 - P99)", romSub2);
     menu.addSeparator();
-    menu.addItem(100, "Prn - Waldorf Random Patch Generator", true, snap_.hw.program == 99);
+    menu.addItem(100, "Prn - Waldorf Random Patch Generator", true, bundledSlot < 0 && snap_.hw.program == 99);
 
     ++openMenuCount_;
     juce::Component::SafePointer<PulsePanel> safeThis(this);
@@ -2174,9 +2177,11 @@ void PulsePanel::showPatchBrowserMenu() {
     menu.showMenuAsync(opts, [safeThis](int res) {
         if (safeThis == nullptr) return;
         safeThis->openMenuCount_ = std::max(0, safeThis->openMenuCount_ - 1);
-        if (!safeThis->isDestroying_ && res >= 1 && res <= 100) {
+        if (safeThis->isDestroying_) return;
+        if (res >= 101 && res <= 140)
+            safeThis->proc_.setCurrentProgram(res - 101);
+        else if (res >= 1 && res <= 100)
             safeThis->proc_.uiSelectProgram(res - 1);
-        }
     });
 }
 
@@ -2347,11 +2352,11 @@ void PulsePanel::mouseDown(const juce::MouseEvent& e) {
     }
 
     if (getPatchStepRect(false).contains(lp)) {
-        proc_.uiSelectProgram((int(snap_.hw.program) + 99) % 100);
+        proc_.stepPatch(-1);
         return;
     }
     if (getPatchStepRect(true).contains(lp)) {
-        proc_.uiSelectProgram((int(snap_.hw.program) + 1) % 100);
+        proc_.stepPatch(1);
         return;
     }
 
@@ -2585,8 +2590,7 @@ void PulsePanel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWhee
         }
     }
     if (getDisplayWindowRect().contains(lp) || getPatchBannerRect().contains(lp)) {
-        const int next = (int(snap_.hw.program) + (wheel.deltaY > 0.0f ? 1 : 99)) % 100;
-        proc_.uiSelectProgram(next);
+        proc_.stepPatch(wheel.deltaY > 0.0f ? 1 : -1);
     }
 }
 

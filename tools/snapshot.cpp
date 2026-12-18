@@ -207,9 +207,40 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
     check(ed != nullptr, "Editor created");
     if (!ed) return 1;
 
-    // 1. Default expanded state & logical dimensions
+    // 1. Default expanded state, logical dimensions, and Alan M Bank A startup patch
     check(ed->panel().isEditorExpanded(), "Full Editor Deck defaults to expanded");
     check(ed->panel().currentLogicalH() == pulseui::PulsePanel::kExpandedH, "Expanded height is 1260");
+    check(proc.getActivePatchDisplayName() == "P01 - BA AlwaysMoog", "Startup active patch is P01 - BA AlwaysMoog");
+    check(proc.activePatchUri() == "alan_m_bank_a::01", "Startup activePatchUri is alan_m_bank_a::01");
+    check(proc.activeBundledSlot() == 0, "Startup activeBundledSlot is 0");
+    check(!proc.isPatchDirty(), "Startup patch is not marked dirty");
+    check(proc.getNumPrograms() == 100, "getNumPrograms remains 100");
+    check(proc.getProgramName(0) == "P01 - BA AlwaysMoog"
+          && proc.getProgramName(39) == "P40 - PLK Wrath"
+          && proc.getProgramName(40) == "P41 - ANALOG BASS"
+          && proc.getProgramName(99) == "Prn - Random Generator"
+          && OpenAmPulseProcessor::hardwareProgramName(0) == "P01 - USER RAM",
+          "Program names map 0..39 to Alan M Bank A while hardwareProgramName preserves USER RAM");
+    {
+        juce::String toolbarPatchText;
+        std::function<void(juce::Component&)> findPatchBtn = [&](juce::Component& c) {
+            for (auto* child : c.getChildren()) {
+                if (auto* btn = dynamic_cast<juce::TextButton*>(child); btn != nullptr && btn->getTitle() == "Patch Browser")
+                    toolbarPatchText = btn->getButtonText();
+                findPatchBtn(*child);
+            }
+        };
+        findPatchBtn(*ed);
+        check(toolbarPatchText == "P01 - BA AlwaysMoog  v",
+              "SuiteToolbar displays P01 - BA AlwaysMoog immediately on editor construction");
+    }
+    if (proc.getUiSnapshot().hw.romLoaded) {
+        check(proc.getUiSnapshot().hw.program == 0, "Startup ROM program is slot 0");
+        check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 4,
+              "Startup ROM snapshot reflects BA AlwaysMoog cutoff");
+        if (auto* cutRaw = proc.apvts().getRawParameterValue("cutoff"))
+            check(int(std::lround(cutRaw->load())) == 4, "Startup APVTS cutoff anchored at BA AlwaysMoog");
+    }
 
     // 2. Verify all 72 controls exist, are unique, stay strictly inside Full Editor Deck, and never overlap
     const auto& slots = ed->panel().editorDeck().controlSlots();
@@ -443,6 +474,7 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         const size_t masterIdx = paramIndexOf("master_gain");
 
         const auto cutPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Cutoff).getCentre();
+        const int cutBeforeDrag = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff);
         ed->panel().mouseDown(makeMouse(cutPt, juce::ModifierKeys::leftButtonModifier, cutPt));
         check(gestures.depth[cutIdx] == 1 && gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 0,
               "Knob mouseDown opens exactly one automation gesture");
@@ -453,7 +485,7 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         ed->panel().mouseUp(makeMouse(cutPt.translated(0.0f, -40.0f), juce::ModifierKeys::leftButtonModifier, cutPt));
         pumpOne();
         const int cutAfterDrag = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff);
-        check(cutAfterDrag > 96, "Mouse drag up raises Cutoff above default 96");
+        check(cutAfterDrag > cutBeforeDrag, "Mouse drag up raises Cutoff above starting value");
         check(gestures.begins[cutIdx] == 1 && gestures.ends[cutIdx] == 1
               && gestures.nestedBegins == 0 && gestures.unmatchedEnds == 0
               && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
@@ -489,15 +521,16 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
               && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
               "Standalone double-click wraps reset in balanced automation gesture");
 
-        // Toggle (Osc2Sync) click flips 0 -> 1 inside balanced gesture, double-click does not reset it
+        // Toggle (Osc2Sync) click flips state inside balanced gesture, double-click does not reset it
         gestures.resetCounts();
         const auto syncPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Osc2Sync).getCentre();
+        const int syncInit = proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Osc2Sync);
         ed->panel().mouseDown(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt));
         ed->panel().mouseDoubleClick(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt, 2));
         ed->panel().mouseUp(makeMouse(syncPt, juce::ModifierKeys::leftButtonModifier, syncPt));
         pumpOne();
-        check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Osc2Sync) == 1,
-              "Toggle Osc2Sync flips ON and double-click does not reset it");
+        check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Osc2Sync) == (syncInit == 0 ? 1 : 0),
+              "Toggle Osc2Sync flips state and double-click does not reset it");
         check(gestures.begins[syncIdx] == 1 && gestures.ends[syncIdx] == 1 && gestures.changes[syncIdx] == 1
               && gestures.valueOutsideGesture == 0 && gestures.allClosed(),
               "Toggle click wraps flip in balanced automation gesture");
@@ -1003,6 +1036,103 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
                   && freshProc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 95,
               "Regression: pastePatchFromClipboard preserves locked master_gain and locked cutoff");
         freshProc.midiCc().setLocked("cutoff", false);
+    }
+
+    // 8. Alan M Bank A startup stepping, hardware bank access, clearing triggers, and v2 state compatibility
+    {
+        auto pumpProc = [&](OpenAmPulseProcessor& p, int blocks, const juce::MidiBuffer* firstMidi = nullptr) {
+            for (int b = 0; b < blocks; ++b) {
+                buf.clear();
+                midi.clear();
+                if (b == 0 && firstMidi != nullptr) midi = *firstMidi;
+                p.processBlock(buf, midi);
+            }
+        };
+
+        OpenAmPulseProcessor navProc;
+        navProc.prepareToPlay(48000.0, 256);
+        const auto* alanRec = navProc.patchManager().findByUri("alan_m_bank_a::01");
+        const auto* userRec = navProc.patchManager().findByUri("hw_user_ram::01");
+        const auto* factRec = navProc.patchManager().findByUri("factory_rom::41");
+        check(alanRec != nullptr && alanRec->name == "BA AlwaysMoog", "PatchBankManager exposes alan_m_bank_a::01");
+        check(userRec != nullptr && userRec->name == "P01 - USER RAM", "hw_user_ram::01 keeps USER RAM label");
+        check(factRec != nullptr && factRec->name == "P41 - ANALOG BASS", "factory_rom::41 remains accessible");
+
+        navProc.stepPatch(-1);
+        check(navProc.activeBundledSlot() == 39 && navProc.getActivePatchDisplayName() == "P40 - PLK Wrath",
+              "stepPatch(-1) wraps from slot 0 to 39");
+        navProc.stepPatch(1);
+        check(navProc.activeBundledSlot() == 0 && navProc.getActivePatchDisplayName() == "P01 - BA AlwaysMoog",
+              "stepPatch(+1) wraps from slot 39 to 0");
+        navProc.stepPatch(1);
+        pumpProc(navProc, 24);
+        check(navProc.activeBundledSlot() == 1 && navProc.getActivePatchDisplayName() == "P02 - BA Bass Sink",
+              "stepPatch(+1) to slot 1 stays active after SNDP finishes arriving");
+
+        juce::MemoryBlock bundledV2;
+        navProc.getStateInformation(bundledV2);
+        auto bundledXml = juce::AudioProcessor::getXmlFromBinary(bundledV2.getData(), int(bundledV2.getSize()));
+        check(bundledXml != nullptr && bundledXml->getIntAttribute("activeBundledSlot", -1) == 1,
+              "v2 state records activeBundledSlot when a bundled patch is active");
+
+        if (factRec != nullptr)
+            check(navProc.loadPatchRecord(*factRec), "loadPatchRecord loads factory_rom::41");
+        check(navProc.activeBundledSlot() == -1 && navProc.getActivePatchDisplayName() == "P41 - ANALOG BASS",
+              "Loading factory_rom::41 clears activeBundledSlot and shows P41");
+        navProc.stepPatch(-1);
+        check(navProc.activeBundledSlot() == -1 && navProc.getActivePatchDisplayName() == "P40 - USER RAM",
+              "stepPatch(-1) in hardware mode steps P41 -> P40 USER RAM");
+        if (userRec != nullptr)
+            check(navProc.loadPatchRecord(*userRec), "loadPatchRecord loads hw_user_ram::01");
+        check(navProc.activeBundledSlot() == -1 && navProc.getActivePatchDisplayName() == "P01 - USER RAM",
+              "Loading hw_user_ram::01 stays in User RAM (not Alan M Bank A)");
+
+        navProc.setCurrentProgram(0);
+        check(navProc.activeBundledSlot() == 0 && navProc.getActivePatchDisplayName() == "P01 - BA AlwaysMoog",
+              "setCurrentProgram(0) loads Alan M Bank A slot 0");
+        juce::MidiBuffer pcMidi;
+        pcMidi.addEvent(juce::MidiMessage::programChange(1, 41), 0);
+        pumpProc(navProc, 8, &pcMidi);
+        check(navProc.activeBundledSlot() == -1, "Incoming MIDI Program Change clears activeBundledSlot");
+
+        navProc.setCurrentProgram(2);
+        navProc.initPatch();
+        check(navProc.activeBundledSlot() == -1, "initPatch clears activeBundledSlot");
+
+        navProc.setCurrentProgram(40);
+        pumpProc(navProc, 32); // Drain queued SNDP + 72 initPatch CCs before PC 40 settles on hardware.
+        juce::MemoryBlock preChangeV2;
+        navProc.getStateInformation(preChangeV2);
+        auto preXml = juce::AudioProcessor::getXmlFromBinary(preChangeV2.getData(), int(preChangeV2.getSize()));
+        check(preXml != nullptr && !preXml->hasAttribute("activeBundledSlot")
+                  && preXml->getIntAttribute("program", -1) == 40,
+              "v2 state omits activeBundledSlot and captures program 40 when on a hardware program");
+
+        OpenAmPulseProcessor restoredProc;
+        restoredProc.prepareToPlay(48000.0, 256);
+        restoredProc.stepPatch(5); // Queued bundled SNDP must be cleared by setStateInformation
+        restoredProc.setStateInformation(preChangeV2.getData(), int(preChangeV2.getSize()));
+        pumpProc(restoredProc, 12);
+        check(restoredProc.activeBundledSlot() == -1
+                  && restoredProc.getActivePatchDisplayName() == "P41 - ANALOG BASS",
+              "Pre-change v2 state without activeBundledSlot overrides startup back to hardware P41");
+
+        if (preXml != nullptr) {
+            preXml->setAttribute("program", 0);
+            juce::MemoryBlock preUserRamV2;
+            juce::AudioProcessor::copyXmlToBinary(*preXml, preUserRamV2);
+            restoredProc.setStateInformation(preUserRamV2.getData(), int(preUserRamV2.getSize()));
+            pumpProc(restoredProc, 12);
+            check(restoredProc.activeBundledSlot() == -1
+                      && restoredProc.getActivePatchDisplayName() == "P01 - USER RAM",
+                  "Pre-change v2 state on program 0 restores User RAM (not Alan M Bank A)");
+        }
+
+        restoredProc.setStateInformation(bundledV2.getData(), int(bundledV2.getSize()));
+        pumpProc(restoredProc, 12);
+        check(restoredProc.activeBundledSlot() == 1
+                  && restoredProc.getActivePatchDisplayName() == "P02 - BA Bass Sink",
+              "v2 state with activeBundledSlot restores bundled slot cleanly");
     }
 
     std::printf("UI Invariants summary: %s (%d failures)\n", fails == 0 ? "ALL PASSED" : "FAILED", fails);
