@@ -25,6 +25,10 @@ On startup, OpenAM-Pulse automatically searches:
 
 You can also load any compatible 32 KB Pulse or Pulse+ EPROM at runtime using the **LOAD ROM** button in the top bar.
 
+## Bundled presets
+
+OpenAM-Pulse includes **Alan M Bank A** (`presets/Alan_M_Pulse_Bank_A.syx` and `presets/Alan_M_Pulse_Bank_A_names.txt`), 40 original monophonic patches (20 Bass, 18 Lead, 2 Pluck) authored by Alan Marcero and curated from 50 4-pole Moog Phatty patches. It appears as a read-only bank at the top of the Patch & Bank Browser with full patch names (raw Waldorf Pulse 77-byte SysEx stores no name field) and loads a single raw 77-byte `SNDP` frame into the edit buffer per selection without overwriting User RAM. See [presets/README.md](presets/README.md) for SHA-256 checksums and hardware import notes.
+
 ## Emulated hardware architecture
 
 | Subsystem | Emulated hardware | Implementation details |
@@ -89,7 +93,7 @@ Outputs are written under `build/OpenAMPulse_artefacts/Release/` (`VST3/OpenAM-P
 
 - `test_68hc11` (no ROM required): checks MC68HC11E1 ISA, `MUL`/`IDIV`/`FDIV`, bit ops, write-1-to-clear `TFLG1`, internal `PPROG` EEPROM programming, and bit-banged 93C66 Microwire EEPROM I/O.
 - `test_pulse_dsp` (no ROM required): checks 24 dB/oct Moog Ladder frequency response, stopband slope, self-oscillation tracking across C3-C6 and 44.1/48/96 kHz, and noise floor.
-- `test_pulse_params` (no ROM required): checks all 72 Waldorf Pulse / Pulse+ parameter specifications, MIDI CC uniqueness, value clamping/formatting, 77-byte Program Dump SysEx parsing, and 12-byte Global Parameter Dump SysEx round-trip.
+- `test_pulse_params` (no ROM required): checks all 72 Waldorf Pulse / Pulse+ parameter specifications, MIDI CC uniqueness, value clamping/formatting, 77-byte Program Dump SysEx parsing, 12-byte Global Parameter Dump SysEx round-trip, and the bundled `Alan M Bank A` `.syx` framing, checksums, and companion names file.
 - `test_pulse_hw` (uses `roms/`): cold-boots both Pulse v2.01 and Pulse+ v2.01 ROMs, verifies panel buttons, ADC pots, stereo panning, 100-patch audio sweep, realtime speed, and NVRAM warm-reboot persistence.
 
 ## License

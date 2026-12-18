@@ -54,6 +54,7 @@ if(PULSE_BUILD_TESTS)
 
     add_executable(test_pulse_params tests/test_pulse_params.cpp)
     target_include_directories(test_pulse_params PRIVATE src)
+    target_compile_definitions(test_pulse_params PRIVATE PULSE_PRESETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/presets")
     if(NOT MSVC)
         target_compile_options(test_pulse_params PRIVATE -Wall -Wextra -Wshadow)
     endif()
@@ -105,6 +106,12 @@ if(PULSE_BUILD_PLUGIN)
         ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
         MICROPHONE_PERMISSION_ENABLED FALSE)
 
+    juce_add_binary_data(OpenAMPulsePresets
+        SOURCES
+            presets/Alan_M_Pulse_Bank_A.syx
+            presets/Alan_M_Pulse_Bank_A_names.txt)
+    set_target_properties(OpenAMPulsePresets PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
     set(PULSE_PLUGIN_SOURCES
         src/PluginProcessor.cpp
         src/PluginEditor.cpp
@@ -122,6 +129,7 @@ if(PULSE_BUILD_PLUGIN)
     target_link_libraries(OpenAMPulse
         PRIVATE
             pulse_core
+            OpenAMPulsePresets
             juce::juce_audio_utils
             juce::juce_gui_extra
         PUBLIC
@@ -148,6 +156,7 @@ if(PULSE_BUILD_PLUGIN)
             JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(OpenAmPulseShot PRIVATE
             pulse_core
+            OpenAMPulsePresets
             juce::juce_audio_utils
             juce::juce_gui_extra
             juce::juce_recommended_config_flags)

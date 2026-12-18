@@ -1,9 +1,17 @@
 #include "PulseParams.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <set>
 #include <string>
+#include <vector>
+
+#ifndef PULSE_PRESETS_DIR
+#define PULSE_PRESETS_DIR "presets"
+#endif
 
 using namespace pulseparams;
 
@@ -282,12 +290,63 @@ static void testMidiOutStreamParser() {
           "Program Change after aborted SysEx reassembles cleanly");
 }
 
+static std::vector<uint8_t> readBinaryFile(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return {};
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {});
+}
+
+static void testBundledPresetBank() {
+    constexpr size_t kFrameBytes = 77;
+    constexpr size_t kSlotCount = 40;
+    const std::string dir(PULSE_PRESETS_DIR);
+    const auto syx = readBinaryFile(dir + "/Alan_M_Pulse_Bank_A.syx");
+    CHECK(syx.size() == kFrameBytes * kSlotCount, "Bundled Alan M Bank A is 3,080 bytes (40 x 77)");
+    if (syx.size() == kFrameBytes * kSlotCount) {
+        for (size_t slot = 0; slot < kSlotCount; ++slot) {
+            const uint8_t* frame = syx.data() + slot * kFrameBytes;
+            CHECK(frame[0] == 0xF0u && frame[1] == 0x3Eu && frame[2] == 0x0Bu && frame[3] == 0x7Fu
+                  && frame[4] == 0x00u && frame[5] == static_cast<uint8_t>(slot)
+                  && frame[74] == 0x00u && frame[76] == 0xF7u,
+                  "Bundled frame has valid Waldorf Pulse SNDP framing and slot");
+            const bool all7Bit = std::all_of(frame + 1, frame + 76, [](uint8_t b) { return b < 0x80u; });
+            CHECK(all7Bit, "Bundled frame interior bytes are strictly 7-bit");
+            uint32_t sum = 0;
+            for (size_t i = 6; i <= 74; ++i) sum += frame[i];
+            CHECK(frame[75] == static_cast<uint8_t>(sum & 0x7Fu),
+                  "Bundled frame checksum matches sum(msg[6..74]) & 0x7F");
+        }
+    }
+
+    std::ifstream nameStream(dir + "/Alan_M_Pulse_Bank_A_names.txt");
+    CHECK(static_cast<bool>(nameStream), "Bundled patch names file opens cleanly");
+    std::vector<std::string> names;
+    std::string line;
+    while (std::getline(nameStream, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        names.push_back(line);
+    }
+    CHECK(names.size() == kSlotCount, "Bundled patch names file has exactly 40 lines");
+    for (const auto& name : names) {
+        const bool validAscii = !name.empty() && std::all_of(name.begin(), name.end(), [](char ch) {
+            const auto uc = static_cast<unsigned char>(ch);
+            return uc >= 0x20u && uc <= 0x7Eu;
+        });
+        CHECK(validAscii, "Bundled patch name is non-empty printable ASCII");
+    }
+    if (names.size() == kSlotCount) {
+        CHECK(names.front() == "BA AlwaysMoog", "First bundled patch name matches P01");
+        CHECK(names.back() == "PLK Wrath", "Last bundled patch name matches P40");
+    }
+}
+
 int main() {
     testSpecCatalogIntegrity();
     testFormattingSemantics();
     testGlobalAndProgramSysexRoundTrips();
     testDiffRamSyncAndMatrixMap();
     testMidiOutStreamParser();
+    testBundledPresetBank();
 
     if (gFails == 0) {
         std::printf("ALL 72-PARAM PULSE SPEC & SYSEX UNIT TESTS PASSED!\n");

@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "BinaryData.h"
 
 #include <algorithm>
 #include <chrono>
@@ -8,6 +9,63 @@
 #include <fstream>
 
 namespace {
+
+constexpr const char* kAlanMBankId = "alan_m_bank_a";
+constexpr const char* kAlanMBankName = "Alan M Bank A";
+constexpr size_t kPulseDumpBytes = 77;
+constexpr int kAlanMBankSlots = 40;
+constexpr size_t kAlanMBankBytes = kPulseDumpBytes * static_cast<size_t>(kAlanMBankSlots);
+
+const uint8_t* getBundledPatchFrame(int slotIndex) noexcept {
+    if (slotIndex < 0 || slotIndex >= kAlanMBankSlots) return nullptr;
+    if (BinaryData::Alan_M_Pulse_Bank_A_syx == nullptr
+        || BinaryData::Alan_M_Pulse_Bank_A_syxSize < static_cast<int>(kAlanMBankBytes))
+        return nullptr;
+    return reinterpret_cast<const uint8_t*>(BinaryData::Alan_M_Pulse_Bank_A_syx)
+         + static_cast<size_t>(slotIndex) * kPulseDumpBytes;
+}
+
+juce::StringArray loadBundledPatchNames() {
+    juce::StringArray names;
+    if (BinaryData::Alan_M_Pulse_Bank_A_names_txt == nullptr
+        || BinaryData::Alan_M_Pulse_Bank_A_names_txtSize <= 0)
+        return names;
+    names.addLines(juce::String::fromUTF8(BinaryData::Alan_M_Pulse_Bank_A_names_txt,
+                                          BinaryData::Alan_M_Pulse_Bank_A_names_txtSize));
+    names.trim();
+    names.removeEmptyStrings();
+    return names;
+}
+
+suite::BankRecord buildAlanMBankRecord() {
+    suite::BankRecord b;
+    b.id = kAlanMBankId;
+    b.name = kAlanMBankName;
+    b.kind = suite::BankKind::Factory;
+    b.readOnly = true;
+    b.originalIndex = 0;
+
+    const auto names = loadBundledPatchNames();
+    if (names.size() < kAlanMBankSlots) return b;
+
+    b.patches.reserve(static_cast<size_t>(kAlanMBankSlots));
+    for (int i = 0; i < kAlanMBankSlots; ++i) {
+        const uint8_t* frame = getBundledPatchFrame(i);
+        if (frame == nullptr) break;
+        suite::PatchRecord r;
+        r.uri = juce::String(kAlanMBankId) + "::" + juce::String(i + 1).paddedLeft('0', 2);
+        r.bankId = b.id;
+        r.bankIndex = 0;
+        r.slotIndex = i;
+        r.name = names[i];
+        const juce::String nativeCat = r.name.startsWithIgnoreCase("PLK ") ? "Pluck" : juce::String{};
+        r.stdCategory = suite::mapNativeCategoryToStandard(nativeCat, r.name);
+        r.readOnly = true;
+        r.contentHash = suite::fnv1a64(frame, kPulseDumpBytes);
+        b.patches.push_back(std::move(r));
+    }
+    return b;
+}
 
 template <size_t N>
 void copyCString(char (&dst)[N], const char* src) noexcept {
@@ -429,15 +487,20 @@ bool OpenAmPulseProcessor::uiLoadRomFile(const juce::File& file) {
     return ok;
 }
 
-bool OpenAmPulseProcessor::uiLoadSysexFile(const juce::File& file) {
-    juce::MemoryBlock mb;
-    if (!file.loadFileAsData(mb) || mb.getSize() < 8) return false;
-    const auto* ptr = static_cast<const uint8_t*>(mb.getData());
-    for (size_t i = 0; i < mb.getSize(); ++i) (void)sysexTxFifo_.push(ptr[i]);
+bool OpenAmPulseProcessor::uiLoadSysexData(const uint8_t* data, size_t len) {
+    const size_t freeBytes = decltype(sysexTxFifo_)::kMask - sysexTxFifo_.sizeApprox();
+    if (data == nullptr || len < 8 || len > freeBytes) return false;
+    for (size_t i = 0; i < len; ++i) (void)sysexTxFifo_.push(data[i]);
     uiRequestHardwareSync();
     patchDirty_.store(true, std::memory_order_relaxed);
     lastSession_.markDirty();
     return true;
+}
+
+bool OpenAmPulseProcessor::uiLoadSysexFile(const juce::File& file) {
+    juce::MemoryBlock mb;
+    if (!file.loadFileAsData(mb)) return false;
+    return uiLoadSysexData(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
 }
 
 bool OpenAmPulseProcessor::uiSaveSysexDump(const juce::File& file) {
@@ -1346,17 +1409,18 @@ void OpenAmPulseProcessor::applyExtendedSettings(const suite::ExtendedSettings& 
 
 void OpenAmPulseProcessor::rebuildPatchManagerBanks() {
     std::vector<suite::BankRecord> banks;
+    banks.push_back(buildAlanMBankRecord());
     {
         suite::BankRecord b;
         b.id = "hw_user_ram";
         b.name = "Pulse User RAM (P01-P40)";
         b.kind = suite::BankKind::HardwareRom;
         b.readOnly = false;
-        b.originalIndex = 0;
+        b.originalIndex = 1;
         for (int i = 0; i < 40; ++i) {
             suite::PatchRecord r;
             r.uri = "hw_user_ram::" + juce::String(i + 1).paddedLeft('0', 2);
-            r.bankId = b.id; r.bankIndex = 0; r.slotIndex = i;
+            r.bankId = b.id; r.bankIndex = 1; r.slotIndex = i;
             r.name = getProgramName(i);
             r.stdCategory = "Bass";
             r.readOnly = false;
@@ -1371,11 +1435,11 @@ void OpenAmPulseProcessor::rebuildPatchManagerBanks() {
         b.name = "Waldorf Factory ROM (P41-P99 + Prn)";
         b.kind = suite::BankKind::Factory;
         b.readOnly = true;
-        b.originalIndex = 1;
+        b.originalIndex = 2;
         for (int i = 40; i < 100; ++i) {
             suite::PatchRecord r;
             r.uri = "factory_rom::" + juce::String(i + 1).paddedLeft('0', 2);
-            r.bankId = b.id; r.bankIndex = 1; r.slotIndex = i;
+            r.bankId = b.id; r.bankIndex = 2; r.slotIndex = i;
             r.name = getProgramName(i);
             r.stdCategory = (i < 55) ? "Bass" : (i < 75) ? "Lead" : "FX";
             r.readOnly = true;
@@ -1410,9 +1474,9 @@ void OpenAmPulseProcessor::rebuildPatchManagerBanks() {
         banks.push_back(std::move(b));
     };
 
-    scanFolder("user_default", "User Patches", userBanksRoot_.getChildFile("User"), 2);
+    scanFolder("user_default", "User Patches", userBanksRoot_.getChildFile("User"), 3);
     if (userBanksRoot_.isDirectory()) {
-        int idx = 3;
+        int idx = 4;
         for (const auto& sub : userBanksRoot_.findChildFiles(juce::File::findDirectories, false)) {
             if (sub.getFileName() == "User") continue;
             scanFolder("user_" + sub.getFileName(), sub.getFileName(), sub, idx++);
@@ -1422,6 +1486,14 @@ void OpenAmPulseProcessor::rebuildPatchManagerBanks() {
 }
 
 bool OpenAmPulseProcessor::loadPatchRecord(const suite::PatchRecord& rec) {
+    if (rec.bankId == kAlanMBankId) {
+        const uint8_t* frame = getBundledPatchFrame(rec.slotIndex);
+        if (frame == nullptr) return false;
+        // Send raw 77-byte SNDP frame directly; avoid PulseParams.h's swapped dump map.
+        if (!uiLoadSysexData(frame, kPulseDumpBytes)) return false;
+        patchManager_.recordRecent(rec.uri);
+        return true;
+    }
     if (rec.bankId == "hw_user_ram" || rec.bankId == "factory_rom") {
         uiSelectProgram(rec.slotIndex);
         patchManager_.recordRecent(rec.uri);
