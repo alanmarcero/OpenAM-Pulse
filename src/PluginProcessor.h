@@ -67,6 +67,7 @@ public:
     void reset() override;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -339,6 +340,7 @@ private:
     float modWheelNorm_ = 0.0f;
     double sampleRate_ = 48000.0;
     bool hostWasPlaying_ = false;
+    bool bypassReleased_ = false;
     double midiClockPhase_ = 0.0;
     float lastCpuPct_ = 0.0f;
 

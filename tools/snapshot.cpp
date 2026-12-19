@@ -1177,6 +1177,15 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
             const float tail = releaseTailPeak();
             std::printf("Stuck notes: tail peak after 100 notes during state saves %.6f\n", tail);
             check(tail < 1.0e-4f, "Notes played during host state saves are released");
+
+            render(60, -1);
+            juce::MidiBuffer offMidi;
+            offMidi.addEvent(juce::MidiMessage::noteOff(1, 60), 10);
+            sb.clear();
+            sp.processBlockBypassed(sb, offMidi);
+            const float bypassTail = releaseTailPeak();
+            std::printf("Stuck notes: tail peak after a note-off during host bypass %.6f\n", bypassTail);
+            check(bypassTail < 1.0e-4f, "A note-off sent during host bypass releases the note");
         } else {
             std::printf("Stuck-note checks skipped: no ROM in roms/\n");
         }
