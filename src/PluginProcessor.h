@@ -263,6 +263,7 @@ private:
     std::vector<float> rtExtR_;
     std::vector<float> rtTmpL_;
     std::vector<float> rtTmpR_;
+    juce::MidiBuffer deferredMidi_; // MIDI from blocks that could not take hwMutex_
 
     std::vector<uint8_t> pulseRomBytes_;
     std::vector<uint8_t> pulsePlusRomBytes_;

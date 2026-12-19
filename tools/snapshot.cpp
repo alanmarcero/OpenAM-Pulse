@@ -6,11 +6,13 @@
 #include "PulseParams.h"
 #include "dsp/MoogLadderFilter.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <set>
+#include <thread>
 
 namespace {
 
@@ -1133,6 +1135,51 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         check(restoredProc.activeBundledSlot() == 1
                   && restoredProc.getActivePatchDisplayName() == "P02 - BA Bass Sink",
               "v2 state with activeBundledSlot restores bundled slot cleanly");
+    }
+
+    // 9. Stuck notes (needs the ROM in roms/ under the working directory)
+    {
+        OpenAmPulseProcessor sp;
+        sp.prepareToPlay(48000.0, 512);
+        juce::AudioBuffer<float> sb(2, 512);
+        auto render = [&](int noteOn, int noteOff) {
+            juce::MidiBuffer m;
+            if (noteOn >= 0) m.addEvent(juce::MidiMessage::noteOn(1, noteOn, (juce::uint8) 100), 10);
+            if (noteOff >= 0) m.addEvent(juce::MidiMessage::noteOff(1, noteOff), 10);
+            sb.clear();
+            sp.processBlock(sb, m);
+            std::this_thread::sleep_for(std::chrono::microseconds(200)); // audio callback pacing
+            return sb.getMagnitude(0, 512);
+        };
+        auto releaseTailPeak = [&] {
+            float tail = 0.0f;
+            for (int b = 0; b < 200; ++b) {
+                const float pk = render(-1, -1);
+                if (b >= 150) tail = std::max(tail, pk);
+            }
+            return tail;
+        };
+        if (sp.getUiSnapshot().hw.romLoaded) {
+            // The host saves state on the message thread while notes play, so some blocks miss hwMutex_
+            std::atomic<bool> stop{ false };
+            std::thread saver([&] {
+                while (!stop.load()) {
+                    juce::MemoryBlock mb;
+                    sp.getStateInformation(mb);
+                }
+            });
+            for (int i = 0; i < 100; ++i) {
+                render(60 + i % 5, -1);
+                render(-1, 60 + i % 5);
+            }
+            stop = true;
+            saver.join();
+            const float tail = releaseTailPeak();
+            std::printf("Stuck notes: tail peak after 100 notes during state saves %.6f\n", tail);
+            check(tail < 1.0e-4f, "Notes played during host state saves are released");
+        } else {
+            std::printf("Stuck-note checks skipped: no ROM in roms/\n");
+        }
     }
 
     std::printf("UI Invariants summary: %s (%d failures)\n", fails == 0 ? "ALL PASSED" : "FAILED", fails);
