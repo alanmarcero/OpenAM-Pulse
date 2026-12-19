@@ -1186,6 +1186,20 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
             const float bypassTail = releaseTailPeak();
             std::printf("Stuck notes: tail peak after a note-off during host bypass %.6f\n", bypassTail);
             check(bypassTail < 1.0e-4f, "A note-off sent during host bypass releases the note");
+
+            juce::MidiBuffer pedalMidi;
+            pedalMidi.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+            pedalMidi.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 10);
+            sb.clear();
+            sp.processBlock(sb, pedalMidi);
+            render(-1, 60);
+            pedalMidi.clear();
+            pedalMidi.addEvent(juce::MidiMessage::controllerEvent(1, 64, 63), 0);
+            sb.clear();
+            sp.processBlock(sb, pedalMidi);
+            const float pedalTail = releaseTailPeak();
+            std::printf("Stuck notes: tail peak after sustain up with value 63 %.6f\n", pedalTail);
+            check(pedalTail < 1.0e-4f, "Sustain values 0 to 63 release the pedal");
         } else {
             std::printf("Stuck-note checks skipped: no ROM in roms/\n");
         }

@@ -1011,14 +1011,16 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 return;
             }
             if (cc == 64 && rt.sustainInverted) {
-                uint8_t inv[3] = { raw[0], 64u, uint8_t(127 - val) };
+                uint8_t inv[3] = { raw[0], 64u, uint8_t(val < 64 ? 127 : 0) };
                 board_.queueMidiMessage(inv, 3);
                 return;
             }
             if (midiCc_.applyCc(cc, val)) return;
             if (cc == 1) modWheelNorm_ = float(val) / 127.0f;
             mirrorIncomingMidiLocked(raw, size_t(sz));
-            board_.queueMidiMessage(raw, size_t(sz));
+            // The firmware holds the pedal for any value above 0, but MIDI reads 0 to 63 as up.
+            const uint8_t pedal[3] = { raw[0], 64u, uint8_t(val < 64 ? 0 : 127) };
+            board_.queueMidiMessage(cc == 64 ? pedal : raw, size_t(sz));
             return;
         }
         if (msg.isProgramChange()) {
