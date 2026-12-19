@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <set>
 #include <thread>
@@ -1200,6 +1201,37 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
             const float pedalTail = releaseTailPeak();
             std::printf("Stuck notes: tail peak after sustain up with value 63 %.6f\n", pedalTail);
             check(pedalTail < 1.0e-4f, "Sustain values 0 to 63 release the pedal");
+
+            // Auto-Audition plays a note on a patch-list click; it must end, also when the editor closes first
+            for (const bool closeEditorEarly : { false, true }) {
+                std::unique_ptr<OpenAmPulseEditor> aed(static_cast<OpenAmPulseEditor*>(sp.createEditor()));
+                aed->setBrowserOverlayVisible(true);
+                juce::TextButton* auditionBtn = nullptr;
+                juce::ListBox* patchList = nullptr;
+                std::function<void(juce::Component&)> findBrowserParts = [&](juce::Component& c) {
+                    for (auto* child : c.getChildren()) {
+                        if (auto* tb = dynamic_cast<juce::TextButton*>(child); tb != nullptr && tb->getButtonText() == "Auto-Audition")
+                            auditionBtn = tb;
+                        if (auto* lb = dynamic_cast<juce::ListBox*>(child); lb != nullptr && lb->getName() == "Patches")
+                            patchList = lb;
+                        findBrowserParts(*child);
+                    }
+                };
+                findBrowserParts(*aed);
+                check(auditionBtn != nullptr && patchList != nullptr, "Patch browser has Auto-Audition and a patch list");
+                if (auditionBtn == nullptr || patchList == nullptr) continue;
+                auditionBtn->setToggleState(true, juce::dontSendNotification);
+                const auto now = juce::Time::getCurrentTime();
+                patchList->getListBoxModel()->listBoxItemClicked(0, juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),
+                    { 40.0f, 5.0f }, {}, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, patchList, patchList, now, { 40.0f, 5.0f }, now, 1, false));
+                float auditionPeak = 0.0f;
+                for (int b = 0; b < 20; ++b) auditionPeak = std::max(auditionPeak, render(-1, -1));
+                if (closeEditorEarly) aed.reset();
+                juce::MessageManager::getInstance()->runDispatchLoopUntil(400);
+                const float auditionTail = releaseTailPeak();
+                std::printf("Stuck notes: Auto-Audition peak %.6f, tail peak %.6f (editor closed early %d)\n", auditionPeak, auditionTail, closeEditorEarly);
+                check(auditionPeak > 0.01f && auditionTail < 1.0e-4f, "Auto-Audition releases its note");
+            }
         } else {
             std::printf("Stuck-note checks skipped: no ROM in roms/\n");
         }

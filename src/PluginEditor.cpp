@@ -158,7 +158,17 @@ void OpenAmPulseEditor::togglePatchBrowserOverlay() {
 
     suite::PatchBrowserComponent::Callbacks cb;
     cb.onLoadPatch = [this](const suite::PatchRecord& r) { processor_.loadPatchRecord(r); };
-    cb.onAutoAudition = [this] { processor_.uiNoteOn(48, 105); };
+    cb.onAutoAudition = [this] {
+        // Release after 300 ms, or in releaseAllQwertyNotes() if the editor closes first.
+        processor_.uiNoteOn(48, 105);
+        qwertyDown_[48] = true;
+        juce::Timer::callAfterDelay(300, [safe = juce::Component::SafePointer<OpenAmPulseEditor>(this)] {
+            if (safe != nullptr && safe->qwertyDown_[48]) {
+                safe->qwertyDown_[48] = false;
+                safe->processor_.uiNoteOff(48);
+            }
+        });
+    };
     cb.onSavePatch = [this](const juce::String& n, const juce::String&) {
         processor_.saveCurrentPatchToUserBank(n, "user_default");
     };
