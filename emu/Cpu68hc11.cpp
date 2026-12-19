@@ -449,7 +449,7 @@ void Cpu68hc11::applyOutputComparePin(uint8_t firedMask, uint64_t eventCycle, bo
 
     portA_ = newPa;
     if (cb_.onTimerPinEvent && (firedMask != 0)) {
-        cb_.onTimerPinEvent(eventCycle, oldPa, newPa, firedMask, forced);
+        cb_.onTimerPinEvent(eventCycle, oldPa, newPa, firedMask, forced, oc1m_);
     }
 }
 
@@ -679,10 +679,10 @@ bool Cpu68hc11::servicePendingInterrupt() {
         }
     };
 
-    // HPRIO PSEL3:0 elevates one source to highest priority
+    // HPRIO PSEL3:0 elevates one source to highest priority (M68HC11RM/AD $103C)
     static constexpr int kHprioToVec[16] = {
-        14, 14, 14, 14, 14, 14, 13, 12,
-        11, 10,  9,  8,  7,  6,  5,  4
+         4,  3,  2,  1,  0, 14, 14, 13,
+        12, 11, 10,  9,  8,  7,  6,  5
     };
     int promoted = kHprioToVec[hprio_ & 0x0F];
     if (isPending(promoted)) {

@@ -116,8 +116,9 @@ void PulseAnalogEngine::ingestTimerEvent(
 
     // --- OSC 2: OC3 (PA5, mask 0x20) = period reset & PWM leading edge; OC2 (PA6, mask 0x40) = PWM trailing edge ---
     bool oc3ResetHit = ((ev.firedMask & 0x20) && (toggled & 0x20));
-    // Hard Sync: Slave OC1 ISR forces PA5/PA6 via OC1M=$E0 or CFORC when syncing OSC 2 to OSC 3!
-    bool hardSyncHit = ev.forced && ((ev.firedMask & 0x60) != 0);
+    // Hard Sync: Slave OC1 ISR forces PA5/PA6 via OC1M=$E0 or CFORC fallback when syncing OSC 2 to OSC 3.
+    bool hardSyncHit = (ev.forced && ((ev.firedMask & 0x60) != 0))
+                    || (!ev.forced && ((ev.firedMask & 0x80) != 0) && ((ev.oc1m & 0x60) != 0));
     if (oc3ResetHit || hardSyncHit) {
         auto& o = osc_[1];
         if (oc3ResetHit && !hardSyncHit && o.lastResetCycle > 0 && ev.cycle > o.lastResetCycle) {
@@ -128,9 +129,8 @@ void PulseAnalogEngine::ingestTimerEvent(
                 o.active = true;
             }
         }
-        if (oc3ResetHit) {
-            o.lastResetCycle = ev.cycle;
-        }
+        // Clear lastResetCycle on hard sync so the subsequent TOC3=TOC1+200 re-arm edge cannot corrupt phaseInc.
+        o.lastResetCycle = (oc3ResetHit && !hardSyncHit) ? ev.cycle : 0;
         o.silentCycles = 0;
         osc2Reset = true;
         osc2ResetFrac = frac;
@@ -397,9 +397,11 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
         }
 
         // Dual LM13700 Stereo Output VCA & Panner ($400A Left, $400B Right)
-        // Notice Master's VCA CV has a minimum threshold pedestal +$16 (352/4095) when active and 0 when silent.
-        double gainL = (vcaL > 0.002) ? std::max(0.0, (vcaL - 0.02) / 0.98) : 0.0;
-        double gainR = (vcaR > 0.002) ? std::max(0.0, (vcaR - 0.02) / 0.98) : 0.0;
+        // Master adds a +$1600 (352/4095) pedestal when non-zero and outputs 0 when silent.
+        static constexpr double kVcaPedestal = 352.0 / 4095.0;
+        static constexpr double kInvVcaSpan = 1.0 / (1.0 - kVcaPedestal);
+        double gainL = (vcaL > kVcaPedestal) ? ((vcaL - kVcaPedestal) * kInvVcaSpan) : 0.0;
+        double gainR = (vcaR > kVcaPedestal) ? ((vcaR - kVcaPedestal) * kInvVcaSpan) : 0.0;
 
         // Subtle LM13700 linearized OTA warmth + analog output headroom
         double yL = (gainL > 0.0) ? (MoogLadderFilter::fastTanh(filtered * gainL * 1.25) * 0.88) : 0.0;

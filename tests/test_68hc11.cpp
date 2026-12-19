@@ -173,11 +173,148 @@ static void testMicrowire93C66() {
     CHECK(got == 0xBEEF, "93C66 READ $25 == $BEEF");
 }
 
+static void testHprioPriorityPromotion() {
+    auto setupCpu = [](std::array<uint8_t, 65536>& mem, Cpu68hc11& cpu) {
+        mem.fill(0);
+        // Place distinct ISR entry addresses at each maskable vector $FFD6..$FFF2 (indices 0..14)
+        for (int v = 0; v <= 14; ++v) {
+            uint16_t isr = uint16_t(0x9000 + v * 0x10);
+            uint16_t vecAddr = uint16_t(0xFFD6 + v * 2);
+            mem[vecAddr] = uint8_t(isr >> 8);
+            mem[vecAddr + 1] = uint8_t(isr & 0xFF);
+            mem[isr] = 0x20;
+            mem[isr + 1] = 0xFE; // BRA $
+        }
+        mem[0x8000] = 0x01; // NOP
+        mem[0xFFFE] = 0x80;
+        mem[0xFFFF] = 0x00;
+
+        Cpu68hc11::BusCallbacks cb{};
+        cb.extRead = [&](uint16_t a) { return mem[a]; };
+        cb.extWrite = [&](uint16_t a, uint8_t v) { mem[a] = v; };
+        cpu.setCallbacks(cb);
+        cpu.reset(false);
+        cpu.setCCR(uint8_t(cpu.ccr() & ~Cpu68hc11::CCR_I)); // CLI
+    };
+
+    // Exact NXP M68HC11RM/AD HPRIO ($103C) PSEL[3:0] -> vector index mapping
+    static constexpr int kExpectedVec[16] = {
+         4,  3,  2,  1,  0, 14, 14, 13,
+        12, 11, 10,  9,  8,  7,  6,  5
+    };
+
+    auto triggerSource = [](Cpu68hc11& cpu, int vec) {
+        uint8_t miso = 0;
+        switch (vec) {
+            case 0: // SCI (TDRE=1 on reset)
+                cpu.write8(0x102D, 0x80); // SCCR2.TIE = 1
+                break;
+            case 1: // SPI
+                cpu.write8(0x1028, 0xC0); // SPCR.SPIE|SPE
+                cpu.spiSlaveExchange(0xA5, miso);
+                break;
+            case 4: // TOI (TOF)
+                cpu.write8(0x1024, 0x80); // TMSK2.TOI = 1
+                cpu.advancePeripherals(65536);
+                break;
+            case 5: // OC5
+                cpu.write16(0x101E, uint16_t(cpu.tcnt() + 10));
+                cpu.write8(0x1022, 0x08);
+                cpu.advancePeripherals(10);
+                break;
+            case 6: // OC4
+                cpu.write16(0x101C, uint16_t(cpu.tcnt() + 10));
+                cpu.write8(0x1022, 0x10);
+                cpu.advancePeripherals(10);
+                break;
+            case 7: // OC3
+                cpu.write16(0x101A, uint16_t(cpu.tcnt() + 10));
+                cpu.write8(0x1022, 0x20);
+                cpu.advancePeripherals(10);
+                break;
+            case 8: // OC2
+                cpu.write16(0x1018, uint16_t(cpu.tcnt() + 10));
+                cpu.write8(0x1022, 0x40);
+                cpu.advancePeripherals(10);
+                break;
+            case 9: // OC1
+                cpu.write16(0x1016, uint16_t(cpu.tcnt() + 10));
+                cpu.write8(0x1022, 0x80);
+                cpu.advancePeripherals(10);
+                break;
+            case 10: // IC3
+                cpu.write8(0x1021, 0x01); // rising edge
+                cpu.write8(0x1022, 0x01);
+                cpu.triggerInputCapture(3, true);
+                break;
+            case 11: // IC2
+                cpu.write8(0x1021, 0x04); // rising edge
+                cpu.write8(0x1022, 0x02);
+                cpu.triggerInputCapture(2, true);
+                break;
+            case 12: // IC1
+                cpu.write8(0x1021, 0x10); // rising edge
+                cpu.write8(0x1022, 0x04);
+                cpu.triggerInputCapture(1, true);
+                break;
+            case 13: // RTI
+                cpu.write8(0x1024, 0x40); // TMSK2.RTII = 1
+                cpu.advancePeripherals(8192);
+                break;
+            case 14: // IRQ
+                cpu.setExternalIrq(true);
+                break;
+            default:
+                break;
+        }
+    };
+
+    // 1. Verify every reachable PSEL[3:0] promotes its datasheet vector above IRQ (14) and RTI (13)
+    for (int psel = 0; psel < 16; ++psel) {
+        const int vec = kExpectedVec[psel];
+        std::array<uint8_t, 65536> mem{};
+        Cpu68hc11 cpu;
+        setupCpu(mem, cpu);
+        cpu.write8(0x103C, uint8_t(0x20 | psel));
+
+        if (vec == 2 || vec == 3) {
+            // PAOV/PAI flags are not raised by Cpu68hc11; ensure PSEL=1/2 fall back to normal order (TOI > SCI).
+            triggerSource(cpu, 4);
+            triggerSource(cpu, 0);
+            cpu.step();
+            CHECK(cpu.pc() == uint16_t(0x9000 + 4 * 0x10), "HPRIO PSEL=1/2 leaves TOI ahead of SCI");
+            continue;
+        }
+
+        // Compete against IRQ (14) for every non-IRQ source, and against RTI (13) when testing IRQ itself.
+        triggerSource(cpu, (vec == 14) ? 13 : 14);
+        triggerSource(cpu, vec);
+        cpu.step();
+        CHECK(cpu.pc() == uint16_t(0x9000 + vec * 0x10), "HPRIO PSEL promotes datasheet vector to highest priority");
+    }
+
+    // 2. Master firmware case: HPRIO=$24 (PSEL=4) promotes MIDI SCI (vec 0) over IC1 (12), IC3 (10), and TOI (4)
+    {
+        std::array<uint8_t, 65536> mem{};
+        Cpu68hc11 cpu;
+        setupCpu(mem, cpu);
+        cpu.write8(0x103C, 0x24);
+        triggerSource(cpu, 12);
+        triggerSource(cpu, 10);
+        triggerSource(cpu, 4);
+        cpu.write8(0x102D, 0x24); // SCCR2: RIE | RE
+        cpu.sciReceiveByte(0x90);
+        cpu.step();
+        CHECK(cpu.pc() == 0x9000, "HPRIO=$24 promotes MIDI SCI (vec 0) ahead of IC1, IC3, and TOI");
+    }
+}
+
 int main() {
     testAluAndBranches();
     testTflg1BclrWrite1ToClear();
     testInternalEepromProgramming();
     testMicrowire93C66();
+    testHprioPriorityPromotion();
     {
         // Regression: FDIV overflow (X <= D, ((D<<16)/X)&0xFFFF == 0) must not divide by overwritten X=0
         std::array<uint8_t, 65536> mem{};

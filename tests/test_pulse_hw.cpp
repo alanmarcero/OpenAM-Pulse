@@ -93,30 +93,144 @@ static void testRomFullAudioAndFeatures(const std::string& romPath, const char* 
     CHECK(cutHigh > cutLow + 60, "Physical Pot 0 via Master ADC controls live Cutoff parameter");
 
     // 3. Stereo Panning verification (Hard Left CC10=0 vs Hard Right CC10=127)
+    auto sendCcsSpaced = [&](const uint8_t* msgs, size_t len) {
+        for (size_t i = 0; i + 2 < len; i += 3) {
+            board.queueMidiMessage(msgs + i, 3);
+            pumpAudioMs(12);
+        }
+    };
     const uint8_t pc40[2] = { 0xC0, 40 };
     board.queueMidiMessage(pc40, 2); pumpAudioMs(100);
     const uint8_t setupPanL[] = {
         0xB0, 32, 64, 0xB0, 33, 64, 0xB0, 34, 64, 0xB0, 45, 120,
         0xB0, 50, 120, 0xB0, 56, 0, 0xB0, 18, 0, 0xB0, 20, 127,
-        0xB0, 57, 120, 0xB0, 10, 0, // Hard LEFT!
-        0x90, 57, 110
+        0xB0, 57, 127, 0xB0, 10, 0, // Hard LEFT!
+        0x90, 57, 127
     };
-    board.queueMidiMessage(setupPanL, sizeof(setupPanL));
-    pumpAudioMs(35); // Let MIDI bytes + S&H DAC settle
+    sendCcsSpaced(setupPanL, sizeof(setupPanL));
+    pumpAudioMs(40); // Let S&H DAC settle
     auto pkL = pumpAudioMs(140);
     const uint8_t panR[] = { 0xB0, 10, 127 }; // Hard RIGHT!
     board.queueMidiMessage(panR, sizeof(panR));
-    pumpAudioMs(35); // Let MIDI bytes + S&H DAC settle
+    pumpAudioMs(60); // Let MIDI byte + S&H DAC settle
     auto pkR = pumpAudioMs(140);
     const uint8_t noteOff[3] = { 0x80, 57, 0 };
     board.queueMidiMessage(noteOff, 3);
     pumpAudioMs(100);
-    std::printf("  Stereo Panning: Hard-L=(%.3f, %.3f)  Hard-R=(%.3f, %.3f)\n",
+    std::printf("  Stereo Panning: Hard-L=(%.4f, %.4f)  Hard-R=(%.4f, %.4f)\n",
                 pkL.first, pkL.second, pkR.first, pkR.second);
     // Note: Check which channel Master outputs on $400A vs $400B!
     bool panSeparates = (pkL.first > pkL.second * 3.0f && pkR.second > pkR.first * 3.0f) ||
                         (pkL.second > pkL.first * 3.0f && pkR.first > pkR.second * 3.0f);
     CHECK(panSeparates, "Stereo OTA VCA panner separates Left and Right channels");
+    const float hardRBleedDb = 20.0f * std::log10(std::max(1.0e-7f, pkR.first / std::max(1.0e-6f, pkR.second)));
+    std::printf("  Hard-R Left bleed: %.2f dB  Hard-L Right peak: %.5f\n", hardRBleedDb, pkL.second);
+    CHECK(pkL.second < 0.001f, "Hard-Left keeps Right channel silent");
+    CHECK(hardRBleedDb < -35.0f, "Hard-Right Left bleed matches cancelled +$1600 pedestal (~-38 dB)");
+
+    // 3b. Quiet decaying VCA tail through DAC12=352 pedestal (no jump to ~7.2% linear gain)
+    {
+        const uint8_t tailSetup[] = {
+            0xB0, 10, 64, 0xB0, 21, 30, 0x90, 57, 127
+        };
+        sendCcsSpaced(tailSetup, sizeof(tailSetup));
+        pumpAudioMs(80);
+        const uint8_t tailOff[3] = { 0x80, 57, 0 };
+        board.queueMidiMessage(tailOff, 3);
+        float maxNearPedestal = 0.0f;
+        int pedestalHits = 0;
+        for (int b = 0; b < 48000; ++b) {
+            float sL = 0.0f, sR = 0.0f;
+            engine.renderBlock(board, &sL, &sR, 1);
+            const uint16_t vcaDac = board.dac12()[PulseBoard::DacVcaLeft];
+            if (vcaDac > 352 && vcaDac <= 420) {
+                ++pedestalHits;
+                maxNearPedestal = std::max(maxNearPedestal, std::fabs(sL));
+            }
+            if (vcaDac == 0 && b > 2000) break;
+        }
+        std::printf("  Quiet VCA tail near DAC 353..420: %d smp, peak=%.4f\n", pedestalHits, maxNearPedestal);
+        CHECK(pedestalHits > 0 && maxNearPedestal < 0.02f,
+              "Decaying VCA tail crosses DAC12=352 cleanly without pedestal jump");
+        pumpAudioMs(80);
+    }
+
+    // 3c. OSC 2 Hard Sync OC1M=$E0 timing and free-running pitch integrity
+    {
+        const uint8_t syncSetup[] = {
+            0xB0, 32, 64, 0xB0, 33, 64,
+            0xB0, 36, 79, 0xB0, 37, 64, 0xB0, 38, 1, // OSC 2 Saw +15 st above note (non-integer ratio vs OSC 3)
+            0xB0, 40, 1,  0xB0, 41, 1,               // Keytrack ON, Hard Sync ON
+            0xB0, 42, 52, 0xB0, 43, 64, 0xB0, 44, 1, // OSC 3 Saw -12 st below note
+            0xB0, 45, 0,  0xB0, 46, 127, 0xB0, 47, 0, 0xB0, 48, 0, // OSC 2 solo
+            0xB0, 50, 127, 0xB0, 51, 64, 0xB0, 52, 64, 0xB0, 56, 0,
+            0xB0, 18, 0,  0xB0, 20, 127, 0xB0, 21, 0,
+            0xB0, 57, 127, 0xB0, 10, 64,
+            0x90, 48, 120
+        };
+        sendCcsSpaced(syncSetup, sizeof(syncSetup));
+        pumpAudioMs(40);
+        CHECK(board.getState().patchRam[0x08] == 1, "Hard Sync CC41=1 reached Master patch RAM");
+
+        constexpr int kCap = 2400; // 50 ms @ 48 kHz
+        std::vector<float> capL(kCap, 0.0f);
+        std::vector<int> oc1SyncSamples;
+        int oc1mSyncEvents = 0;
+        for (int s = 0; s < kCap; ++s) {
+            float dummyR = 0.0f;
+            engine.renderBlock(board, &capL[size_t(s)], &dummyR, 1);
+            for (const auto& ev : board.timerEvents()) {
+                if (!ev.forced && ((ev.firedMask & 0x80u) != 0u) && ((ev.oc1m & 0x60u) != 0u)) {
+                    ++oc1mSyncEvents;
+                    oc1SyncSamples.push_back(s);
+                }
+            }
+        }
+        int checkedSyncEvents = 0;
+        int earlyResets = 0;
+        for (int idx : oc1SyncSamples) {
+            if (idx + 3 >= kCap) continue;
+            ++checkedSyncEvents;
+            // TOC3 = TOC1 + 200 E-cycles fires ~3.2 samples after OC1M=$E0; with the fix,
+            // the sawtooth has already plunged before sample idx + 3 (vs still rising without it).
+            if (capL[size_t(idx + 2)] - capL[size_t(idx)] < -0.05f) ++earlyResets;
+        }
+        std::printf("  Hard Sync OC1M=$E0 events=%d  earlyResets(by +2 smp)=%d/%d\n",
+                    oc1mSyncEvents, earlyResets, checkedSyncEvents);
+        CHECK(checkedSyncEvents >= 2, "Slave emits non-forced OC1M=$E0 hard-sync timer events");
+        CHECK(earlyResets == checkedSyncEvents, "OSC 2 sawtooth resets at OC1M=$E0 edge, before +200-cycle TOC3");
+
+        // Verify free-running OSC 2 pitch is accurate after disabling Hard Sync
+        auto measureFreqHz = [&](int numSamples) {
+            std::vector<float> l(static_cast<size_t>(numSamples)), r(static_cast<size_t>(numSamples));
+            engine.renderBlock(board, l.data(), r.data(), numSamples);
+            int zc = 0;
+            double first = -1.0, last = -1.0;
+            for (int i = 1; i < numSamples; ++i) {
+                if (l[size_t(i - 1)] <= 0.0f && l[size_t(i)] > 0.0f) {
+                    double frac = double(-l[size_t(i - 1)]) / double(l[size_t(i)] - l[size_t(i - 1)]);
+                    double t = double(i - 1) + frac;
+                    if (first < 0.0) first = t;
+                    last = t;
+                    ++zc;
+                }
+            }
+            return (zc > 2 && last > first) ? 48000.0 * double(zc - 1) / (last - first) : 0.0;
+        };
+        const uint8_t syncOff[] = { 0xB0, 41, 0 };
+        board.queueMidiMessage(syncOff, sizeof(syncOff));
+        pumpAudioMs(60);
+        const double freeHz = measureFreqHz(4800);
+        const double expectedHz = 440.0 * std::pow(2.0, (63.0 - 69.0) / 12.0); // MIDI 48 + 15 st = D#4 (311.13 Hz)
+        const double cents = (freeHz > 0.0) ? (1200.0 * std::log2(freeHz / expectedHz)) : 9999.0;
+        std::printf("  OSC 2 free-running after sync off: %.2f Hz (expected %.2f Hz, err %+.1f cents)\n",
+                    freeHz, expectedHz, cents);
+        CHECK(std::fabs(cents) < 35.0, "OSC 2 free-running pitch remains accurate after hard sync");
+
+        const uint8_t syncNoteOff[3] = { 0x80, 48, 0 };
+        board.queueMidiMessage(syncNoteOff, 3);
+        pumpAudioMs(80);
+    }
 
     // 4. Sweep ALL 100 patches (00..99: 40 User RAM + 59 Factory ROM + Prn Random) + Realtime CPU benchmark!
     if (sweepAll100) {

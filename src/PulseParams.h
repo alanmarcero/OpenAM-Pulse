@@ -603,7 +603,7 @@ inline bool parseProgramDumpSysex(const uint8_t* data, size_t len, std::array<ui
     // Exact CC mapping for Program Dump payload bytes 6..73 (68 parameters)
     static constexpr uint8_t kDumpByteToCc[68] = {
         32, 33, 34, 35,           // 6..9:   Osc1 Semi, Tune, Shape, PW
-        36, 37, 38, 39, 40, 41,   // 10..15: Osc2 Semi, Tune, Shape, PW, Keytrack, Sync
+        36, 37, 38, 39, 41, 40,   // 10..15: Osc2 Semi, Tune, Shape, PW, Sync, Keytrack
         42, 43, 44,               // 16..18: Osc3 Semi, Tune, Shape
         45, 46, 47, 48,           // 19..22: Osc1/2/3 Level, Noise Level
         24, 25, 26, 27,           // 23..26: LFO1 Speed, Shape, LFO2 Speed, Delay
@@ -615,7 +615,7 @@ inline bool parseProgramDumpSysex(const uint8_t* data, size_t len, std::array<ui
         114, 115, 116,            // 50..52: Mod 3 Src, Amt, Dest
         117, 118, 119,            // 53..55: Mod 4 Src, Amt, Dest
         102, 103, 104, 105, 106,  // 56..60: Arp Active, Range, Clock, Tempo, Mode
-        50, 51, 52, 53, 54, 55, 56, // 61..67: Cutoff, Key, Env1, Velo, ModSrc, ModAmt, Reso
+        50, 51, 52, 53, 55, 54, 56, // 61..67: Cutoff, Key, Env1, Velo, ModAmt, ModSrc, Reso
         57, 58, 10,               // 68..70: Volume, Velo, Panning
         49, 22, 23                // 71..73: Pulse+ External Level, CV2 Src, CV2 Amt
     };

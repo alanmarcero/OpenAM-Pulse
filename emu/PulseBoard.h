@@ -19,6 +19,7 @@ struct OscTimerEvent {
     uint8_t newPa = 0;       // Slave PORTA after event
     uint8_t firedMask = 0;   // TFLG1 bits: 0x80=OC1(OSC3), 0x40=OC2(OSC2 PW), 0x20=OC3(OSC2), 0x10=OC4(OSC1 PW), 0x08=OC5(OSC1)
     uint8_t portB = 0;       // Slave PORTB waveform select bits [5:0]
+    uint8_t oc1m = 0;        // Slave OC1M mask active during the event (0xE0 = OC1 hard sync override)
     bool forced = false;     // CFORC hard-sync force
 };
 
