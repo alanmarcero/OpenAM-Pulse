@@ -883,8 +883,19 @@ void OpenAmPulseProcessor::emitMidiClockIfNeededLocked(int numSamples, double bp
     }
 }
 
+void OpenAmPulseProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
+    // The host drops MIDI while bypassed, so a note-off sent then would be lost.
+    if (!bypassReleased_) {
+        reset();
+        deferredMidi_.clear();
+        bypassReleased_ = true;
+    }
+    buffer.clear();
+}
+
 void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
     juce::ScopedNoDenormals noDenormals;
+    bypassReleased_ = false;
     const auto t0 = std::chrono::steady_clock::now();
 
     const int numSamples = buffer.getNumSamples();
