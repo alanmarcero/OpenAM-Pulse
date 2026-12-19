@@ -145,13 +145,14 @@ void PulseBoard::wireCallbacks() {
         }
     };
 
-    scb.onTimerPinEvent = [this](uint64_t cycle, uint8_t oldPa, uint8_t newPa, uint8_t firedMask, bool forced) {
+    scb.onTimerPinEvent = [this](uint64_t cycle, uint8_t oldPa, uint8_t newPa, uint8_t firedMask, bool forced, uint8_t oc1m) {
         OscTimerEvent ev;
         ev.cycle = cycle;
         ev.oldPa = oldPa;
         ev.newPa = newPa;
         ev.firedMask = firedMask;
         ev.portB = slave_.portB();
+        ev.oc1m = oc1m;
         ev.forced = forced;
         timerEvents_.push_back(ev);
     };

@@ -163,8 +163,8 @@ static void testGlobalAndProgramSysexRoundTrips() {
     // Set distinctive in-range payload values at key spots including Mod 1..4, Ext In, CV 2
     dump[6]  = 52;  // Osc1 Semi (-12)
     dump[8]  = 2;   // Osc1 Shape (TRI)
-    dump[14] = 1;   // Osc2 Keytrack (ON)
-    dump[15] = 1;   // Osc2 Sync (ON)
+    dump[14] = 1;   // Osc2 Sync (ON)
+    dump[15] = 0;   // Osc2 Keytrack (OFF)
     dump[44] = 1;   // Mod 1 Source (LFO1)
     dump[45] = 92;  // Mod 1 Amount (+28)
     dump[46] = 4;   // Mod 1 Dest (PW1)
@@ -172,6 +172,8 @@ static void testGlobalAndProgramSysexRoundTrips() {
     dump[54] = 30;  // Mod 4 Amount (-34)
     dump[55] = 10;  // Mod 4 Dest (Cutoff)
     dump[61] = 88;  // Cutoff
+    dump[65] = 80;  // VcfModAmt (+16)
+    dump[66] = 5;   // VcfModSrc
     dump[70] = 78;  // Panning
     dump[71] = 99;  // Pulse+ Ext In Level (CC 49)
     dump[72] = 6;   // Pulse+ CV2 Source (CC 22 = Env 1)
@@ -182,11 +184,12 @@ static void testGlobalAndProgramSysexRoundTrips() {
     CHECK(parseProgramDumpSysex(dump.data(), dump.size(), ccOut), "77-byte Program Dump parses cleanly");
     CHECK(ccOut[32] == 52, "Dump byte 6 -> CC 32 Osc1 Semi");
     CHECK(ccOut[34] == 2,  "Dump byte 8 -> CC 34 Osc1 Shape");
-    CHECK(ccOut[40] == 1,  "Dump byte 14 -> CC 40 Osc2 Keytrack");
-    CHECK(ccOut[41] == 1,  "Dump byte 15 -> CC 41 Osc2 Sync");
+    CHECK(ccOut[41] == 1,  "Dump byte 14 -> CC 41 Osc2 Sync");
+    CHECK(ccOut[40] == 0,  "Dump byte 15 -> CC 40 Osc2 Keytrack");
     CHECK(ccOut[108] == 1 && ccOut[109] == 92 && ccOut[110] == 4, "Mod 1 parsed cleanly");
     CHECK(ccOut[117] == 12 && ccOut[118] == 30 && ccOut[119] == 10, "Mod 4 parsed cleanly");
-    CHECK(ccOut[50] == 88 && ccOut[10] == 78, "VCF Cutoff & Pan parsed cleanly");
+    CHECK(ccOut[50] == 88 && ccOut[55] == 80 && ccOut[54] == 5 && ccOut[10] == 78,
+          "VCF Cutoff, ModAmt, ModSrc & Pan parsed cleanly");
     CHECK(ccOut[49] == 99 && ccOut[22] == 6 && ccOut[23] == 110, "Pulse+ Ext In & CV2 parsed cleanly");
 
     // Multi-program bank dump (> 77 bytes) must not overwrite edit buffer with patch 0
@@ -303,6 +306,29 @@ static void testBundledPresetBank() {
     const auto syx = readBinaryFile(dir + "/Alan_M_Pulse_Bank_A.syx");
     CHECK(syx.size() == kFrameBytes * kSlotCount, "Bundled Alan M Bank A is 3,080 bytes (40 x 77)");
     if (syx.size() == kFrameBytes * kSlotCount) {
+        static constexpr uint8_t kExpectedDumpCc[68] = {
+            32, 33, 34, 35,
+            36, 37, 38, 39, 41, 40,
+            42, 43, 44,
+            45, 46, 47, 48,
+            24, 25, 26, 27,
+            14, 15, 16, 17, 28, 29,
+            18, 19, 20, 21, 30, 31,
+            61, 60, 5, 62, 63,
+            108, 109, 110,
+            111, 112, 113,
+            114, 115, 116,
+            117, 118, 119,
+            102, 103, 104, 105, 106,
+            50, 51, 52, 53, 55, 54, 56,
+            57, 58, 10,
+            49, 22, 23
+        };
+        int syncOnCount = 0;
+        int keytrackOnCount = 0;
+        int modAmtCenterCount = 0;
+        int modSrcOffCount = 0;
+        int oobClamps = 0;
         for (size_t slot = 0; slot < kSlotCount; ++slot) {
             const uint8_t* frame = syx.data() + slot * kFrameBytes;
             CHECK(frame[0] == 0xF0u && frame[1] == 0x3Eu && frame[2] == 0x0Bu && frame[3] == 0x7Fu
@@ -315,7 +341,23 @@ static void testBundledPresetBank() {
             for (size_t i = 6; i <= 74; ++i) sum += frame[i];
             CHECK(frame[75] == static_cast<uint8_t>(sum & 0x7Fu),
                   "Bundled frame checksum matches sum(msg[6..74]) & 0x7F");
+
+            std::array<uint8_t, 128> parsed{};
+            initDefaultCcState(parsed);
+            CHECK(parseProgramDumpSysex(frame, kFrameBytes, parsed), "Bundled frame parses cleanly");
+            for (size_t i = 0; i < 68; ++i) {
+                if (parsed[kExpectedDumpCc[i]] != frame[6 + i]) ++oobClamps;
+            }
+            if (parsed[41] == 1) ++syncOnCount;
+            if (parsed[40] == 1) ++keytrackOnCount;
+            if (parsed[55] == 64) ++modAmtCenterCount;
+            if (parsed[54] == 0) ++modSrcOffCount;
         }
+        CHECK(oobClamps == 0, "Zero out-of-bounds clamps across all 40 Bank A frames");
+        CHECK(syncOnCount == 10, "Bank A dump[14]->CC41 (Osc2Sync) ON on 10/40 patches");
+        CHECK(keytrackOnCount == 40, "Bank A dump[15]->CC40 (Osc2Keytrack) ON on 40/40 patches");
+        CHECK(modAmtCenterCount == 40, "Bank A dump[65]->CC55 (VcfModAmt) == 64 on 40/40 patches");
+        CHECK(modSrcOffCount == 40, "Bank A dump[66]->CC54 (VcfModSrc) == 0 on 40/40 patches");
     }
 
     std::ifstream nameStream(dir + "/Alan_M_Pulse_Bank_A_names.txt");

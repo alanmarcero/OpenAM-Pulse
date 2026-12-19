@@ -51,7 +51,7 @@ public:
 
         // Timer Output Compare edge event on PA7..PA3 (OC1..OC5)
         // firedMask uses TFLG1 bit positions: bit7=OC1, bit6=OC2, bit5=OC3, bit4=OC4, bit3=OC5
-        std::function<void(uint64_t cycle, uint8_t oldPa, uint8_t newPa, uint8_t firedMask, bool forced)> onTimerPinEvent;
+        std::function<void(uint64_t cycle, uint8_t oldPa, uint8_t newPa, uint8_t firedMask, bool forced, uint8_t oc1m)> onTimerPinEvent;
     };
 
     Cpu68hc11();

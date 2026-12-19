@@ -540,7 +540,7 @@ bool OpenAmPulseProcessor::loadBundledPatchLocked(int slot, bool syncNow, bool m
     if (frame == nullptr) return false;
 
     if (board_.isRomLoaded() && syncNow) {
-        // Send raw 77-byte SNDP edit-buffer frame directly; avoids EEPROM writes and PulseParams.h's swapped dump map.
+        // Send raw 77-byte SNDP edit-buffer frame directly to avoid EEPROM writes.
         board_.queueMidiMessage(frame, kPulseDumpBytes);
         board_.runCycles(150000);
         board_.clearTimerEvents();
