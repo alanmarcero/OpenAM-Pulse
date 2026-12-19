@@ -336,6 +336,7 @@ void OpenAmPulseProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
         rtExtR_.assign(cap, 0.0f);
         rtTmpL_.assign(cap, 0.0f);
         rtTmpR_.assign(cap, 0.0f);
+        deferredMidi_.ensureSize(4096);
     }
     setLatencySamples(latency);
 }
@@ -893,6 +894,9 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     std::unique_lock<std::mutex> lock(hwMutex_, std::try_to_lock);
     if (!lock.owns_lock()) {
+        // Keep the MIDI for the next block, so a note-off is not lost while another thread holds the lock.
+        deferredMidi_.addEvents(midiMessages, 0, -1, 0);
+        midiMessages.clear();
         buffer.clear();
         return;
     }
@@ -1044,6 +1048,9 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     // Sample-accurate MIDI sub-block rendering into pre-allocated scratch buffers (zero heap allocs!)
     std::memset(rtTmpL_.data(), 0, sizeof(float) * size_t(safeN));
     std::memset(rtTmpR_.data(), 0, sizeof(float) * size_t(safeN));
+    for (const auto metadata : deferredMidi_)
+        handleMidiMsg(metadata.getMessage());
+    deferredMidi_.clear();
     int cursor = 0;
     for (const auto metadata : midiMessages) {
         const int evPos = std::clamp(metadata.samplePosition, cursor, safeN);
