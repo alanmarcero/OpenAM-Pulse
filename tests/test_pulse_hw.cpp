@@ -249,6 +249,11 @@ static void testRomFullAudioAndFeatures(const std::string& romPath, const char* 
             auto pk = pumpAudioMs(110);
             totalAudioSamples += int(std::round(110 * 48.0 / 512.0)) * 512;
             float m = std::max(pk.first, pk.second);
+            if (m <= 0.01f) {
+                auto pkSlow = pumpAudioMs(1400);
+                totalAudioSamples += int(std::round(1400 * 48.0 / 512.0)) * 512;
+                m = std::max(m, std::max(pkSlow.first, pkSlow.second));
+            }
             if (m > 0.01f) ++activeCount;
             maxPeak = std::max(maxPeak, m);
 
@@ -263,7 +268,7 @@ static void testRomFullAudioAndFeatures(const std::string& romPath, const char* 
         double xRealtime = audioSec / std::max(1.0e-6, wallSec);
         std::printf("  All 100 patches sweep: %d/100 audible, maxPeak=%.3f, speed=%.1fx realtime (%.1f%% single-core CPU @ 48kHz)\n",
                     activeCount, maxPeak, xRealtime, 100.0 / xRealtime);
-        CHECK(activeCount >= 95, "Nearly all 100 factory/user patches produce audio cleanly");
+        CHECK(activeCount == 100, "All 100 factory/user patches produce audio cleanly");
         CHECK(maxPeak > 0.25f && maxPeak <= 1.05f, "Healthy analog headroom across all 100 patches");
         CHECK(xRealtime > 4.0, "Emulator + analog DSP runs comfortably faster than realtime");
     }
@@ -301,7 +306,7 @@ static void testRomFullAudioAndFeatures(const std::string& romPath, const char* 
 
 int main() {
     testRomFullAudioAndFeatures("roms/Waldorf Pulse v201.bin", "Waldorf Pulse v2.01", true);
-    testRomFullAudioAndFeatures("roms/Waldorf Pulse Plus v201.bin", "Waldorf Pulse+ v2.01", false);
+    testRomFullAudioAndFeatures("roms/Waldorf Pulse Plus v201.bin", "Waldorf Pulse+ v2.01", true);
     if (gFails == 0) {
         std::printf("\nALL END-TO-END DUAL-68HC11E1 + ANALOG AUDIO HARDWARE TESTS PASSED!\n");
         return 0;
