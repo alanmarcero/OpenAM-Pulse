@@ -1210,7 +1210,7 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
                 juce::ListBox* patchList = nullptr;
                 std::function<void(juce::Component&)> findBrowserParts = [&](juce::Component& c) {
                     for (auto* child : c.getChildren()) {
-                        if (auto* tb = dynamic_cast<juce::TextButton*>(child); tb != nullptr && tb->getButtonText() == "Auto-Audition")
+                        if (auto* tb = dynamic_cast<juce::TextButton*>(child); tb != nullptr && tb->getButtonText() == "Audition")
                             auditionBtn = tb;
                         if (auto* lb = dynamic_cast<juce::ListBox*>(child); lb != nullptr && lb->getName() == "Patches")
                             patchList = lb;
