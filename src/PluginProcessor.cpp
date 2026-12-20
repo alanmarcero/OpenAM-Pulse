@@ -323,6 +323,7 @@ void OpenAmPulseProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
         std::lock_guard<std::mutex> lock(hwMutex_);
         sampleRate_ = std::max(8000.0, sampleRate);
         engine_.setSampleRate(sampleRate_);
+        masterGainRamp_.prepare(sampleRate_);
         postFx_.prepare(sampleRate_);
         safetyLimiter_.prepare(sampleRate_);
         const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
@@ -360,6 +361,7 @@ void OpenAmPulseProcessor::reset() {
     board_.queueMidiMessage(cc123, 3);
     board_.queueMidiMessage(cc120, 3);
     midiOutFramer_.reset();
+    masterGainRamp_.snap();
     safetyLimiter_.reset();
     postFx_.reset();
 }
@@ -1086,8 +1088,9 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     const float masterGain = midiCc_.valueFor("master_gain");
     for (int i = 0; i < safeN; ++i) {
-        rtTmpL_[size_t(i)] *= masterGain;
-        rtTmpR_[size_t(i)] *= masterGain;
+        const float g = masterGainRamp_.next(masterGain);
+        rtTmpL_[size_t(i)] *= g;
+        rtTmpR_[size_t(i)] *= g;
     }
 
     // Phase 3 optional bypassable Studio Post-FX Rack (bypassed by default!)

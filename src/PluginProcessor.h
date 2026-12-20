@@ -338,6 +338,30 @@ private:
     std::array<bool, 128> heldNotes_{};
     float pitchBendNorm_ = 0.0f;
     float modWheelNorm_ = 0.0f;
+    struct LinearGainRamp {
+        float cur = -1.0f, target = 0.0f, step = 0.0f;
+        int len = 240, left = 0;
+        void prepare(double sr, float sec = 0.005f) noexcept {
+            len = std::max(1, static_cast<int>(std::lround(std::max(1.0, sr) * double(sec))));
+            cur = -1.0f;
+            left = 0;
+        }
+        void snap() noexcept { cur = -1.0f; left = 0; }
+        float next(float to) noexcept {
+            if (cur < 0.0f) {
+                cur = target = to;
+                left = 0;
+            } else if (std::fabs(to - target) > 0.0f) {
+                target = to;
+                step = (target - cur) / static_cast<float>(len);
+                left = len;
+            }
+            if (left > 0)
+                cur = (--left > 0) ? (cur + step) : target;
+            return cur;
+        }
+    };
+    LinearGainRamp masterGainRamp_{};
     double sampleRate_ = 48000.0;
     bool hostWasPlaying_ = false;
     bool bypassReleased_ = false;
