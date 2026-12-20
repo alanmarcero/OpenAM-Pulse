@@ -1632,18 +1632,47 @@ void OpenAmPulseProcessor::rebuildPatchManagerBanks() {
         banks.push_back(std::move(b));
     }
 
-    auto scanFolder = [&](const juce::String& bankId, const juce::String& bankName, const juce::File& folder, int idx) {
+    auto scanFolder = [&](const juce::String& bankId, const juce::String& bankName, const juce::File& folder, int idx, bool readOnly = false) {
         suite::BankRecord b;
         b.id = bankId; b.name = bankName; b.kind = suite::BankKind::User;
-        b.readOnly = false; b.originalIndex = idx; b.folderPath = folder;
-        if (folder.isDirectory()) {
-            auto files = folder.findChildFiles(juce::File::findFiles, false, "*.pulsepatch;*.syx;*.xml");
-            files.sort();
+        b.readOnly = readOnly; b.originalIndex = idx; b.folderPath = folder;
+        const auto files = suite::PatchBankManager::collectPatchFiles(
+            folder, ".pulsepatch;.syx;.xml", patchManager_.zipCacheDirectory(), true);
+        int slot = 0;
+        for (const auto& f : files) {
+            suite::PatchRecord rec;
+            rec.uri = bankId + "::" + juce::String(slot) + "::" + f.getFileNameWithoutExtension();
+            rec.bankId = bankId; rec.bankIndex = idx; rec.slotIndex = slot++;
+            rec.name = f.getFileNameWithoutExtension();
+            rec.stdCategory = "Bass";
+            rec.readOnly = readOnly;
+            rec.sourceFile = f;
+            juce::MemoryBlock bytes;
+            if (f.loadFileAsData(bytes) && bytes.getSize() > 0)
+                rec.contentHash = suite::fnv1a64(bytes.getData(), bytes.getSize());
+            b.patches.push_back(std::move(rec));
+        }
+        banks.push_back(std::move(b));
+    };
+
+    int nextIdx = 3;
+    scanFolder("user_default", "User Patches", userBanksRoot_.getChildFile("User"), nextIdx++);
+    if (userBanksRoot_.isDirectory()) {
+        const auto rootFiles = suite::PatchBankManager::collectPatchFiles(
+            userBanksRoot_, ".pulsepatch;.syx;.xml", patchManager_.zipCacheDirectory(), false);
+        if (!rootFiles.empty()) {
+            suite::BankRecord rootBank;
+            rootBank.id = "user_root";
+            rootBank.name = "UserBanks Root";
+            rootBank.kind = suite::BankKind::User;
+            rootBank.readOnly = false;
+            rootBank.originalIndex = nextIdx;
+            rootBank.folderPath = userBanksRoot_;
             int slot = 0;
-            for (const auto& f : files) {
+            for (const auto& f : rootFiles) {
                 suite::PatchRecord rec;
-                rec.uri = bankId + "::" + f.getFileNameWithoutExtension();
-                rec.bankId = bankId; rec.bankIndex = idx; rec.slotIndex = slot++;
+                rec.uri = "user_root::" + juce::String(slot) + "::" + f.getFileNameWithoutExtension();
+                rec.bankId = rootBank.id; rec.bankIndex = nextIdx; rec.slotIndex = slot++;
                 rec.name = f.getFileNameWithoutExtension();
                 rec.stdCategory = "Bass";
                 rec.readOnly = false;
@@ -1651,19 +1680,21 @@ void OpenAmPulseProcessor::rebuildPatchManagerBanks() {
                 juce::MemoryBlock bytes;
                 if (f.loadFileAsData(bytes) && bytes.getSize() > 0)
                     rec.contentHash = suite::fnv1a64(bytes.getData(), bytes.getSize());
-                b.patches.push_back(std::move(rec));
+                rootBank.patches.push_back(std::move(rec));
             }
+            banks.push_back(std::move(rootBank));
+            ++nextIdx;
         }
-        banks.push_back(std::move(b));
-    };
-
-    scanFolder("user_default", "User Patches", userBanksRoot_.getChildFile("User"), 3);
-    if (userBanksRoot_.isDirectory()) {
-        int idx = 4;
         for (const auto& sub : userBanksRoot_.findChildFiles(juce::File::findDirectories, false)) {
             if (sub.getFileName() == "User") continue;
-            scanFolder("user_" + sub.getFileName(), sub.getFileName(), sub, idx++);
+            scanFolder("user_" + sub.getFileName(), sub.getFileName(), sub, nextIdx++);
         }
+    }
+    for (const auto& src : patchManager_.externalSources()) {
+        if (!src.enabled) continue;
+        const juce::File target(src.path);
+        if (!target.exists()) continue;
+        scanFolder("ext_" + src.id, target.getFileNameWithoutExtension(), target, nextIdx++, true);
     }
     patchManager_.setBanks(std::move(banks));
 }
