@@ -278,7 +278,8 @@ inline const std::array<ParamSpec, kParamCount>& allParams() {
         { ParamId::Lfo2Delay, "lfo2_dly", "LFO 2 Delay", "L2 DLY", 27, 0x14, 0, 127,  0, false, false, ControlKind::Knob, ParamFormat::Unipolar127 },
         // PITCH / GLIDE
         { ParamId::PitchModAmt,    "pitch_mod_amt", "Pitch Mod Amount", "P MOD", 61, 0x21, 0, 127, 64, true,  false, ControlKind::Knob,   ParamFormat::Bipolar64 },
-        { ParamId::PitchModSrc,    "pitch_mod_src", "Pitch Mod Source", "P SRC", 60, 0x22, 0,  15,  0, false, false, ControlKind::Menu,   ParamFormat::ModSrc },
+        // $22:$23 holds a resolved 16-bit mod-source pointer (same layout as VcfModSrc $45:$46).
+        { ParamId::PitchModSrc,    "pitch_mod_src", "Pitch Mod Source", "P SRC", 60, kNoRam, 0,  15,  0, false, false, ControlKind::Menu,   ParamFormat::ModSrc },
         { ParamId::GlideTime,      "glide",         "Glide Rate",       "GLIDE",  5, 0x24, 0, 127,  0, false, false, ControlKind::Knob,   ParamFormat::GlideTime },
         { ParamId::GlideMode,      "glide_mode",    "Portamento Mode",  "MODE",  62, 0x25, 0,   1,  0, false, false, ControlKind::Toggle, ParamFormat::GlideMode },
         { ParamId::PitchbendScale, "pb_scale",      "Pitchbend Scale",  "PBEND", 63, 0x26, 0,  24,  2, false, false, ControlKind::Knob,   ParamFormat::PitchbendSt },
@@ -593,6 +594,50 @@ inline bool parseGlobalDumpSysex(const uint8_t* data, size_t len, GlobalState& o
     return true;
 }
 
+// Exact CC mapping for Waldorf Pulse Program Dump payload bytes 6..73 (68 parameters)
+inline constexpr uint8_t kProgramDumpByteToCc[68] = {
+    32, 33, 34, 35,           // 6..9:   Osc1 Semi, Tune, Shape, PW
+    36, 37, 38, 39, 41, 40,   // 10..15: Osc2 Semi, Tune, Shape, PW, Sync, Keytrack
+    42, 43, 44,               // 16..18: Osc3 Semi, Tune, Shape
+    45, 46, 47, 48,           // 19..22: Osc1/2/3 Level, Noise Level
+    24, 25, 26, 27,           // 23..26: LFO1 Speed, Shape, LFO2 Speed, Delay
+    14, 15, 16, 17, 28, 29,   // 27..32: Env1 A, D, S, R, Key, Trig
+    18, 19, 20, 21, 30, 31,   // 33..38: Env2 A, D, S, R, Key, Trig
+    61, 60, 5, 62, 63,        // 39..43: Pitch Mod Amt, Src, Porta Time, Mode, PB Scale
+    108, 109, 110,            // 44..46: Mod 1 Src, Amt, Dest
+    111, 112, 113,            // 47..49: Mod 2 Src, Amt, Dest
+    114, 115, 116,            // 50..52: Mod 3 Src, Amt, Dest
+    117, 118, 119,            // 53..55: Mod 4 Src, Amt, Dest
+    102, 103, 104, 105, 106,  // 56..60: Arp Active, Range, Clock, Tempo, Mode
+    50, 51, 52, 53, 55, 54, 56, // 61..67: Cutoff, Key, Env1, Velo, ModAmt, ModSrc, Reso
+    57, 58, 10,               // 68..70: Volume, Velo, Panning
+    49, 22, 23                // 71..73: Pulse+ External Level, CV2 Src, CV2 Amt
+};
+
+// Build a valid 77-byte Waldorf Pulse Single Program Dump ($00) in wire order
+inline size_t buildProgramDumpSysex(uint8_t out[77], uint8_t prog, const std::array<uint8_t, 128>& ccIn) {
+    out[0] = 0xF0;
+    out[1] = 0x3E;
+    out[2] = 0x0B;
+    out[3] = 0x00;
+    out[4] = 0x00;
+    out[5] = static_cast<uint8_t>(std::clamp<int>(prog, 0, 99));
+    int sum = 0;
+    for (size_t i = 0; i < 68; ++i) {
+        const uint8_t cc = kProgramDumpByteToCc[i];
+        const int idx = indexForCc(cc);
+        const uint8_t v = (idx >= 0)
+            ? static_cast<uint8_t>(clampParam(allParams()[size_t(idx)], int(ccIn[cc])) & 0x7F)
+            : 0u;
+        out[6 + i] = v;
+        sum += v;
+    }
+    out[74] = 0x00;
+    out[75] = static_cast<uint8_t>(sum & 0x7F);
+    out[76] = 0xF7;
+    return 77;
+}
+
 // Waldorf Pulse Single Program Dump ($00) / Bulk Dump ($01) parser (Manual Appendix C, bytes 6..73)
 inline bool parseProgramDumpSysex(const uint8_t* data, size_t len, std::array<uint8_t, 128>& ccOut) {
     if (data == nullptr || len != 77) return false;
@@ -600,28 +645,8 @@ inline bool parseProgramDumpSysex(const uint8_t* data, size_t len, std::array<ui
     if (data[4] != 0x00 && data[4] != 0x01) return false;
     if (data[76] != 0xF7) return false;
 
-    // Exact CC mapping for Program Dump payload bytes 6..73 (68 parameters)
-    static constexpr uint8_t kDumpByteToCc[68] = {
-        32, 33, 34, 35,           // 6..9:   Osc1 Semi, Tune, Shape, PW
-        36, 37, 38, 39, 41, 40,   // 10..15: Osc2 Semi, Tune, Shape, PW, Sync, Keytrack
-        42, 43, 44,               // 16..18: Osc3 Semi, Tune, Shape
-        45, 46, 47, 48,           // 19..22: Osc1/2/3 Level, Noise Level
-        24, 25, 26, 27,           // 23..26: LFO1 Speed, Shape, LFO2 Speed, Delay
-        14, 15, 16, 17, 28, 29,   // 27..32: Env1 A, D, S, R, Key, Trig
-        18, 19, 20, 21, 30, 31,   // 33..38: Env2 A, D, S, R, Key, Trig
-        61, 60, 5, 62, 63,        // 39..43: Pitch Mod Amt, Src, Porta Time, Mode, PB Scale
-        108, 109, 110,            // 44..46: Mod 1 Src, Amt, Dest
-        111, 112, 113,            // 47..49: Mod 2 Src, Amt, Dest
-        114, 115, 116,            // 50..52: Mod 3 Src, Amt, Dest
-        117, 118, 119,            // 53..55: Mod 4 Src, Amt, Dest
-        102, 103, 104, 105, 106,  // 56..60: Arp Active, Range, Clock, Tempo, Mode
-        50, 51, 52, 53, 55, 54, 56, // 61..67: Cutoff, Key, Env1, Velo, ModAmt, ModSrc, Reso
-        57, 58, 10,               // 68..70: Volume, Velo, Panning
-        49, 22, 23                // 71..73: Pulse+ External Level, CV2 Src, CV2 Amt
-    };
-
     for (size_t i = 0; i < 68; ++i) {
-        const uint8_t cc = kDumpByteToCc[i];
+        const uint8_t cc = kProgramDumpByteToCc[i];
         const int idx = indexForCc(cc);
         if (idx >= 0) {
             const auto& s = allParams()[size_t(idx)];

@@ -154,10 +154,12 @@ OpenAmPulseProcessor::OpenAmPulseProcessor()
         AutoParam ap;
         ap.paramId = s.id;
         ap.raw = apvts_.getRawParameterValue(s.apvtsId);
+        ap.ccEntry = midiCc_.findEntry(ap.raw);
         ap.lastSent = ap.raw ? pulseparams::clampParam(s, int(std::lround(ap.raw->load()))) : s.defaultVal;
         autoParams_.push_back(ap);
     }
     masterGainParam_ = apvts_.getRawParameterValue("master_gain");
+    masterGainCcEntry_ = midiCc_.findEntry(masterGainParam_);
 
     // Pre-allocate default RT scratch buffers so even early processBlock calls before prepareToPlay never allocate
     rtExtL_.assign(2048, 0.0f);
@@ -186,20 +188,23 @@ OpenAmPulseProcessor::OpenAmPulseProcessor()
     rebuildPatchManagerBanks();
     lastSession_.initialize();
     if (!stateRestored_) {
-        bool syncedRom = false;
+        bool loaded = false;
+        bool romLoaded = false;
         std::array<uint8_t, 128> syncedCc{};
         {
             std::lock_guard<std::mutex> lock(hwMutex_);
-            syncedRom = loadBundledPatchLocked(0, true, false) && board_.isRomLoaded();
-            if (syncedRom)
+            loaded = loadBundledPatchLocked(0, true, false);
+            romLoaded = board_.isRomLoaded();
+            if (loaded)
                 syncedCc = ccState_;
             publishSnapshotLocked();
         }
-        if (syncedRom) {
+        if (loaded) {
             auto suppress = lastSession_.suppressMarkingDirty();
             for (auto& ap : autoParams_) {
                 const auto& s = pulseparams::spec(ap.paramId);
-                if (s.cc == pulseparams::kNoCc || s.ramOffset >= 0x50) continue;
+                if (s.cc == pulseparams::kNoCc) continue;
+                if (romLoaded && s.ramOffset >= 0x50) continue;
                 const int val = pulseparams::clampParam(s, int(syncedCc[s.cc]));
                 if (auto* p = apvts_.getParameter(s.apvtsId))
                     p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(val)));
@@ -220,6 +225,69 @@ OpenAmPulseProcessor::~OpenAmPulseProcessor() {
 }
 
 void OpenAmPulseProcessor::timerCallback() {
+    // Sync hardware/patch/SysEx/MIDI ccState_ & globals_ changes back to APVTS so
+    // Save User Patch, Copy/Paste, Undo/Redo, A/B, and Mutate stay aligned with live hardware.
+    const auto pod = snapPodBuf_.read();
+    if (!hasSyncedCcToApvts_) {
+        lastSyncedCcToApvts_ = pod.ccValues;
+        lastSyncedGlobalsToApvts_ = pod.globals;
+        hasSyncedCcToApvts_ = true;
+    } else if (pod.ccValues != lastSyncedCcToApvts_ ||
+               std::memcmp(&pod.globals, &lastSyncedGlobalsToApvts_, sizeof(pod.globals)) != 0) {
+        const auto prevCc = lastSyncedCcToApvts_;
+        const auto prevGlb = lastSyncedGlobalsToApvts_;
+        lastSyncedCcToApvts_ = pod.ccValues;
+        lastSyncedGlobalsToApvts_ = pod.globals;
+
+        auto suppress = lastSession_.suppressMarkingDirty();
+        std::vector<std::pair<size_t, int>> synced;
+        synced.reserve(autoParams_.size());
+        for (size_t i = 0; i < autoParams_.size(); ++i) {
+            const auto& ap = autoParams_[i];
+            const auto& s = pulseparams::spec(ap.paramId);
+            if (midiCc_.isLocked(s.apvtsId)) continue;
+            const int nextVal = (s.cc == pulseparams::kNoCc)
+                ? pulseparams::readGlobalParam(pod.globals, ap.paramId)
+                : pulseparams::clampParam(s, int(pod.ccValues[s.cc]));
+            const int prevVal = (s.cc == pulseparams::kNoCc)
+                ? pulseparams::readGlobalParam(prevGlb, ap.paramId)
+                : pulseparams::clampParam(s, int(prevCc[s.cc]));
+            if (nextVal == prevVal) continue;
+            if (auto* p = apvts_.getParameter(s.apvtsId)) {
+                const int curApvts = int(std::lround(p->convertFrom0to1(p->getValue())));
+                if (curApvts != nextVal)
+                    p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(nextVal)));
+            }
+            synced.emplace_back(i, nextVal);
+        }
+        if (!synced.empty()) {
+            std::lock_guard<std::mutex> lk(hwMutex_);
+            for (const auto& [idx, val] : synced)
+                autoParams_[idx].lastSent = val;
+        }
+    }
+
+    uint64_t h = 14695981039346656037ULL;
+    auto mix = [&](uint32_t v) {
+        h ^= static_cast<uint64_t>(v);
+        h *= 1099511628211ULL;
+    };
+    for (const auto& ap : autoParams_) {
+        if (!ap.raw) continue;
+        float fv = ap.raw->load(std::memory_order_relaxed);
+        uint32_t bits = 0;
+        std::memcpy(&bits, &fv, sizeof(bits));
+        mix(bits);
+    }
+    if (masterGainParam_) {
+        float fv = masterGainParam_->load(std::memory_order_relaxed);
+        uint32_t bits = 0;
+        std::memcpy(&bits, &fv, sizeof(bits));
+        mix(bits);
+    }
+    if (h == lastUndoHash_)
+        return;
+    lastUndoHash_ = h;
     undo_.pushSnapshot(capturePatchStateBlock(), "panel");
 }
 
@@ -474,7 +542,7 @@ void OpenAmPulseProcessor::uiNoteOff(int midiNote) {
 
 void OpenAmPulseProcessor::uiSetPitchBend(float normMinus1To1) {
     const float v = std::clamp(normMinus1To1, -1.0f, 1.0f);
-    pitchBendNorm_ = v;
+    pitchBendNorm_.store(v, std::memory_order_relaxed);
     const int pb14 = std::clamp(int(std::round((v * 0.5f + 0.5f) * 16383.0f)), 0, 16383);
     UiCmd c; c.type = CmdType::MidiShort;
     c.bytes[0] = 0xE0; c.bytes[1] = uint8_t(pb14 & 0x7F); c.bytes[2] = uint8_t((pb14 >> 7) & 0x7F);
@@ -484,7 +552,7 @@ void OpenAmPulseProcessor::uiSetPitchBend(float normMinus1To1) {
 
 void OpenAmPulseProcessor::uiSetModWheel(float norm0To1) {
     const float v = std::clamp(norm0To1, 0.0f, 1.0f);
-    modWheelNorm_ = v;
+    modWheelNorm_.store(v, std::memory_order_relaxed);
     uiSendMidiCC(1, uint8_t(std::clamp(int(std::round(v * 127.0f)), 0, 127)));
 }
 
@@ -565,6 +633,7 @@ bool OpenAmPulseProcessor::loadBundledPatchLocked(int slot, bool syncNow, bool m
             pendingBundledMask_ |= (uint64_t{ 1 } << slot);
         uiRequestHardwareSync();
     } else {
+        pulseparams::parseProgramDumpSysex(frame, kPulseDumpBytes, ccState_);
         virtualProgram_ = static_cast<uint8_t>(slot);
     }
 
@@ -608,20 +677,10 @@ bool OpenAmPulseProcessor::uiSaveSysexDump(const juce::File& file) {
             return file.replaceWithData(d.data.data(), d.len);
     }
 
-    // Fallback offline Waldorf Pulse Program Dump (78 bytes) built from live ccState_ when no ROM is loaded
+    // Fallback offline Waldorf Pulse Program Dump (77 bytes) in exact wire order
     std::lock_guard<std::mutex> lock(hwMutex_);
-    std::array<uint8_t, 78> syx{};
-    syx[0] = 0xF0; syx[1] = 0x3E; syx[2] = 0x0B; syx[3] = 0x00;
-    syx[4] = 0x00; syx[5] = uint8_t(prog & 0x7F);
-    int sum = 0;
-    for (size_t i = 0; i < 70; ++i) {
-        const uint8_t v = (i < pulseparams::kParamCount && pulseparams::allParams()[i].cc != pulseparams::kNoCc)
-            ? (ccState_[pulseparams::allParams()[i].cc] & 0x7Fu) : 0u;
-        syx[6 + i] = v;
-        sum += v;
-    }
-    syx[76] = uint8_t(sum & 0x7F);
-    syx[77] = 0xF7;
+    std::array<uint8_t, 77> syx{};
+    pulseparams::buildProgramDumpSysex(syx.data(), uint8_t(prog & 0x7F), ccState_);
     return file.replaceWithData(syx.data(), syx.size());
 }
 
@@ -724,12 +783,26 @@ void OpenAmPulseProcessor::mirrorIncomingMidiLocked(const uint8_t* data, size_t 
 }
 
 void OpenAmPulseProcessor::processUiCommandsLocked() {
-    // 1. Drain lock-free SysEx FIFO bytes directly into hardware MIDI UART
+    // 1. Drain lock-free SysEx FIFO frame-by-frame (splitting on F0..F7) so back-to-back dumps never concatenate
     uint8_t sxBuf[256];
     size_t sxCount = 0;
     uint8_t sxByte = 0;
-    while (sxCount < sizeof(sxBuf) && sysexTxFifo_.pop(sxByte))
-        sxBuf[sxCount++] = sxByte;
+    int popped = 0;
+    while (popped < 512 && sysexTxFifo_.pop(sxByte)) {
+        ++popped;
+        if (sxByte == 0xF0 && sxCount > 0) {
+            mirrorIncomingMidiLocked(sxBuf, sxCount);
+            board_.queueMidiMessage(sxBuf, sxCount);
+            sxCount = 0;
+        }
+        if (sxCount < sizeof(sxBuf))
+            sxBuf[sxCount++] = sxByte;
+        if (sxByte == 0xF7) {
+            mirrorIncomingMidiLocked(sxBuf, sxCount);
+            board_.queueMidiMessage(sxBuf, sxCount);
+            sxCount = 0;
+        }
+    }
     if (sxCount > 0) {
         mirrorIncomingMidiLocked(sxBuf, sxCount);
         board_.queueMidiMessage(sxBuf, sxCount);
@@ -743,7 +816,15 @@ void OpenAmPulseProcessor::processUiCommandsLocked() {
             case CmdType::ButtonState: {
                 const int btnIdx = std::clamp(c.arg1, 0, 3);
                 const bool pressed = (c.arg2 != 0);
-                board_.setButton(static_cast<pulse::PulseBoard::Button>(btnIdx), pressed);
+                if (pressed) {
+                    board_.setButton(static_cast<pulse::PulseBoard::Button>(btnIdx), true);
+                    btnHoldSamples_[btnIdx] = board_.isRomLoaded() ? int(sampleRate_ * 0.14) : 0;
+                    btnPendingRelease_[btnIdx] = false;
+                } else if (btnHoldSamples_[btnIdx] > 0) {
+                    btnPendingRelease_[btnIdx] = true;
+                } else {
+                    board_.setButton(static_cast<pulse::PulseBoard::Button>(btnIdx), false);
+                }
                 if (pressed && !virtualBtnPrev_[btnIdx]
                     && (btnIdx == pulse::PulseBoard::BtnDown || btnIdx == pulse::PulseBoard::BtnUp)
                     && !(board_.isRomLoaded() ? board_.getState().shiftPage2 : virtualShiftPage2_)) {
@@ -857,7 +938,8 @@ void OpenAmPulseProcessor::pollDawAutomationLocked() {
     for (auto& ap : autoParams_) {
         if (!ap.raw) continue;
         const auto& s = pulseparams::spec(ap.paramId);
-        const int cur = pulseparams::clampParam(s, int(std::lround(midiCc_.valueFor(s.apvtsId))));
+        const float val = ap.ccEntry ? MidiCcMapping::valueForEntry(ap.ccEntry) : ap.raw->load(std::memory_order_relaxed);
+        const int cur = pulseparams::clampParam(s, int(std::lround(val)));
         if (cur != ap.lastSent)
             applyParamToHardwareLocked(ap.paramId, cur);
     }
@@ -924,6 +1006,16 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             if (tapReleaseSamples_[i] <= 0) {
                 tapReleaseSamples_[i] = 0;
                 board_.setButton(static_cast<pulse::PulseBoard::Button>(i), false);
+            }
+        }
+        if (btnHoldSamples_[i] > 0) {
+            btnHoldSamples_[i] -= numSamples;
+            if (btnHoldSamples_[i] <= 0) {
+                btnHoldSamples_[i] = 0;
+                if (btnPendingRelease_[i]) {
+                    btnPendingRelease_[i] = false;
+                    board_.setButton(static_cast<pulse::PulseBoard::Button>(i), false);
+                }
             }
         }
     }
@@ -1006,8 +1098,8 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 return;
             }
             if (cc == 121) {
-                pitchBendNorm_ = 0.0f;
-                modWheelNorm_ = 0.0f;
+                pitchBendNorm_.store(0.0f, std::memory_order_relaxed);
+                modWheelNorm_.store(0.0f, std::memory_order_relaxed);
                 midiCc_.clearPerformance();
                 board_.queueMidiMessage(raw, size_t(sz));
                 return;
@@ -1018,7 +1110,7 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 return;
             }
             if (midiCc_.applyCc(cc, val)) return;
-            if (cc == 1) modWheelNorm_ = float(val) / 127.0f;
+            if (cc == 1) modWheelNorm_.store(float(val) / 127.0f, std::memory_order_relaxed);
             mirrorIncomingMidiLocked(raw, size_t(sz));
             // The firmware holds the pedal for any value above 0, but MIDI reads 0 to 63 as up.
             const uint8_t pedal[3] = { raw[0], 64u, uint8_t(val < 64 ? 0 : 127) };
@@ -1035,7 +1127,7 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             return;
         }
         if (msg.isPitchWheel()) {
-            pitchBendNorm_ = (float(msg.getPitchWheelValue()) - 8192.0f) / 8192.0f;
+            pitchBendNorm_.store((float(msg.getPitchWheelValue()) - 8192.0f) / 8192.0f, std::memory_order_relaxed);
             board_.queueMidiMessage(raw, size_t(sz));
             return;
         }
@@ -1086,7 +1178,7 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     }
     midiMessages.clear();
 
-    const float masterGain = midiCc_.valueFor("master_gain");
+    const float masterGain = masterGainCcEntry_ ? MidiCcMapping::valueForEntry(masterGainCcEntry_) : midiCc_.valueFor("master_gain");
     for (int i = 0; i < safeN; ++i) {
         const float g = masterGainRamp_.next(masterGain);
         rtTmpL_[size_t(i)] *= g;
@@ -1212,8 +1304,8 @@ void OpenAmPulseProcessor::publishSnapshotLocked() {
         s.patchRam[0x4E] = virtualModSlot_;
     }
     engine_.copyScope(s.scopeL.data(), s.scopeR.data());
-    s.peakL = engine_.peakLevelL();
-    s.peakR = engine_.peakLevelR();
+    s.peakL = safetyLimiter_.peakL();
+    s.peakR = safetyLimiter_.peakR();
     s.limiterGrDb = safetyLimiter_.gainReductionDb();
     s.clipped = safetyLimiter_.clipped();
     s.cpuLoadPct = lastCpuPct_;
@@ -1223,8 +1315,8 @@ void OpenAmPulseProcessor::publishSnapshotLocked() {
     s.ccValues = ccState_;
     s.globals = globals_;
     s.masterGain = masterGainParam_ ? masterGainParam_->load() : 0.90f;
-    s.pitchBend = pitchBendNorm_;
-    s.modWheel = modWheelNorm_;
+    s.pitchBend = pitchBendNorm_.load(std::memory_order_relaxed);
+    s.modWheel = modWheelNorm_.load(std::memory_order_relaxed);
     s.hasPulseRom = !pulseRomBytes_.empty();
     s.hasPulsePlusRom = !pulsePlusRomBytes_.empty();
     s.usingPulsePlus = usingPulsePlus_;
