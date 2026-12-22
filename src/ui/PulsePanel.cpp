@@ -245,6 +245,7 @@ void drawSlantedTag(juce::Graphics& g, juce::Rectangle<float> box, float tagW,
 PulsePanel::PulsePanel(OpenAmPulseProcessor& proc)
     : proc_(proc), editorExpanded_(proc.isEditorExpanded())
 {
+    setOpaque(true);
     buildNextelTexture();
     refreshSnapshot();
     startTimerHz(30);
@@ -316,18 +317,58 @@ void PulsePanel::buildNextelTexture() {
 }
 
 void PulsePanel::refreshSnapshot() {
-    snap_ = proc_.getUiSnapshot();
+    const auto next = proc_.getUiSnapshot();
     const bool procExpanded = proc_.isEditorExpanded();
+    const int bundledSlot = proc_.activeBundledSlot();
     if (procExpanded != editorExpanded_) {
+        snap_ = next;
+        lastBundledSlot_ = bundledSlot;
         setEditorExpanded(procExpanded);
         if (onEditorExpandedChanged) onEditorExpandedChanged(procExpanded);
         return;
     }
-    repaint();
+
+    const bool hasAudioNow = next.hw.gateActive || next.peakL > 0.002f || next.peakR > 0.002f;
+    const bool changed = !hasPaintedOnce_
+                      || hasAudioNow
+                      || prevHadAudio_
+                      || bundledSlot != lastBundledSlot_
+                      || next.hw.romLoaded != snap_.hw.romLoaded
+                      || next.hw.bootComplete != snap_.hw.bootComplete
+                      || next.hw.isPulsePlus != snap_.hw.isPulsePlus
+                      || next.hw.midiLed != snap_.hw.midiLed
+                      || next.hw.hardSync != snap_.hw.hardSync
+                      || next.hw.program != snap_.hw.program
+                      || next.hw.activeRow != snap_.hw.activeRow
+                      || next.hw.shiftPage2 != snap_.hw.shiftPage2
+                      || std::memcmp(next.hw.rowLeds, snap_.hw.rowLeds, sizeof(next.hw.rowLeds)) != 0
+                      || next.hw.segDigits != snap_.hw.segDigits
+                      || next.hw.displayText != snap_.hw.displayText
+                      || next.hw.patchRam != snap_.hw.patchRam
+                      || next.pots != snap_.pots
+                      || next.ccValues != snap_.ccValues
+                      || std::memcmp(&next.globals, &snap_.globals, sizeof(next.globals)) != 0
+                      || std::abs(next.masterGain - snap_.masterGain) > 0.002f
+                      || std::abs(next.pitchBend - snap_.pitchBend) > 0.002f
+                      || std::abs(next.modWheel - snap_.modWheel) > 0.002f
+                      || std::abs(next.cutoffHz - snap_.cutoffHz) > 0.5
+                      || std::abs(next.resonanceK - snap_.resonanceK) > 0.005
+                      || next.hasPulseRom != snap_.hasPulseRom
+                      || next.hasPulsePlusRom != snap_.hasPulsePlusRom
+                      || next.usingPulsePlus != snap_.usingPulsePlus
+                      || next.romStatus != snap_.romStatus
+                      || next.heldNotes != snap_.heldNotes;
+
+    snap_ = next;
+    prevHadAudio_ = hasAudioNow;
+    lastBundledSlot_ = bundledSlot;
+    if (changed)
+        repaint();
 }
 
 void PulsePanel::setSnapshotOverride(const OpenAmPulseProcessor::UiSnapshot& snap) {
     snap_ = snap;
+    hasPaintedOnce_ = false;
     repaint();
 }
 
@@ -1948,17 +1989,42 @@ void PulsePanel::drawKeybed(juce::Graphics& g, juce::Rectangle<float> r) const {
     }
 }
 
+void PulsePanel::rebuildStaticBackdropIfNeeded(float scale) {
+    const float clampedScale = std::clamp(scale, 0.5f, 2.0f);
+    const int lh = currentLogicalH();
+    const int pw = std::max(1, static_cast<int>(std::lround(float(kLogicalW) * clampedScale)));
+    const int ph = std::max(1, static_cast<int>(std::lround(float(lh) * clampedScale)));
+    if (staticBackdrop_.isValid()
+        && staticBackdrop_.getWidth() == pw
+        && staticBackdrop_.getHeight() == ph
+        && staticBackdropExpanded_ == editorExpanded_
+        && std::abs(staticBackdropScale_ - clampedScale) < 0.01f) {
+        return;
+    }
+    staticBackdropScale_ = clampedScale;
+    staticBackdropExpanded_ = editorExpanded_;
+    staticBackdrop_ = juce::Image(juce::Image::RGB, pw, ph, true);
+    juce::Graphics bg(staticBackdrop_);
+    bg.addTransform(juce::AffineTransform::scale(float(pw) / float(kLogicalW), float(ph) / float(lh)));
+    drawChassisAndEars(bg);
+    drawModChartOval(bg);
+    drawPulseLogo(bg);
+    drawWaldorfLogo(bg);
+}
+
 void PulsePanel::paint(juce::Graphics& g) {
     const float sx = float(getWidth()) / float(kLogicalW);
     const float sy = float(getHeight()) / float(currentLogicalH());
+    const float physScale = std::max(1.0f, g.getInternalContext().getPhysicalPixelScaleFactor()) * std::max(sx, sy);
+    rebuildStaticBackdropIfNeeded(physScale);
+
+    g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
+    g.drawImage(staticBackdrop_, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
+
     g.addTransform(juce::AffineTransform::scale(sx, sy));
 
-    drawChassisAndEars(g);
     drawTopHeaderBar(g);
-    drawModChartOval(g);
     draw7SegDisplay(g);
-    drawPulseLogo(g);
-    drawWaldorfLogo(g);
     drawHardwareButtons(g);
     drawParameterMatrix(g);
     drawKnobsStrip(g);
@@ -1969,6 +2035,7 @@ void PulsePanel::paint(juce::Graphics& g) {
     if (editorExpanded_) {
         editorDeck_.paint(g, snap_, nextelTile_, hoverEditorSlot_, dragEditorSlot_);
     }
+    hasPaintedOnce_ = true;
 }
 
 // --- Hit-Testing & Interaction ---
@@ -2273,7 +2340,48 @@ void PulsePanel::mouseMove(const juce::MouseEvent& e) {
         || (hoverMatrixRow_ != prevMR) || (hoverMatrixCol_ != prevMC)
         || (hoverEditorSlot_ != prevSlot) || (hoverDisplay_ != prevDisp)
         || (hoverPatchBanner_ != prevBanner);
-    if (changed) repaint();
+    if (changed) {
+        if (onHoverInfo) {
+            if (hoverEditorSlot_ >= 0 && hoverEditorSlot_ < int(editorDeck_.controlSlots().size())) {
+                const auto& slot = editorDeck_.controlSlots()[size_t(hoverEditorSlot_)];
+                const auto& s = pulseparams::spec(slot.id);
+                const int val = snap_.getParamValue(slot.id);
+                onHoverInfo(s.fullName, pulseparams::formatValue(s, val),
+                            proc_.midiCc().assignment(s.apvtsId),
+                            proc_.midiCc().isLocked(s.apvtsId),
+                            proc_.midiCc().isLearning(s.apvtsId),
+                            "Drag / scroll / right-click for CC & value");
+            } else if (hoverPot_ >= 0) {
+                const int actRow = std::clamp<int>(snap_.hw.activeRow, 0, 5);
+                const auto info = getUpperKnobInfo(actRow, hoverPot_, snap_.hw.shiftPage2);
+                if (info.paramId != pulseparams::ParamId::Count) {
+                    const auto& s = pulseparams::spec(info.paramId);
+                    onHoverInfo(s.fullName, info.valueStr,
+                                proc_.midiCc().assignment(s.apvtsId),
+                                proc_.midiCc().isLocked(s.apvtsId),
+                                proc_.midiCc().isLearning(s.apvtsId),
+                                "Drag or scroll; double-click to reset");
+                } else {
+                    onHoverInfo(info.label, info.valueStr, -1, false, false, "Matrix utility selector");
+                }
+            } else if (getMasterKnobRect().expanded(5.0f).contains(lp)) {
+                onHoverInfo("Master Volume", juce::String(int(std::lround(snap_.masterGain * 100.0f))) + "%",
+                            proc_.midiCc().assignment("master_gain"),
+                            proc_.midiCc().isLocked("master_gain"),
+                            proc_.midiCc().isLearning("master_gain"),
+                            "Analog output gain (double-click to reset)");
+            } else if (hoverHwBtn_ >= 0) {
+                static constexpr const char* kHwNames[4] = { "DOWN", "UP", "MODE", "SHIFT" };
+                onHoverInfo(kHwNames[hoverHwBtn_], "", -1, false, false, "Front-panel hardware switch");
+            } else if (hoverDisplay_ || hoverPatchBanner_) {
+                onHoverInfo("Program Display", proc_.getActivePatchDisplayName(), -1, false, false,
+                            "Click for patch menu; scroll to step patches");
+            } else {
+                onHoverInfo({}, {}, -1, false, false, {});
+            }
+        }
+        repaint();
+    }
 }
 
 void PulsePanel::mouseExit(const juce::MouseEvent&) {
@@ -2288,6 +2396,7 @@ void PulsePanel::mouseExit(const juce::MouseEvent&) {
     hoverEditorSlot_ = -1;
     hoverDisplay_ = false;
     hoverPatchBanner_ = false;
+    if (onHoverInfo) onHoverInfo({}, {}, -1, false, false, {});
     repaint();
 }
 
@@ -2422,7 +2531,7 @@ void PulsePanel::mouseDown(const juce::MouseEvent& e) {
             const auto info = getUpperKnobInfo(actRow, col, page2);
             dragAccumVal_ = info.norm01 * 255.0f;
             dragPotParam_ = pulseparams::ParamId::Count;
-            if (!snap_.hw.romLoaded && info.paramId != pulseparams::ParamId::Count) {
+            if (info.paramId != pulseparams::ParamId::Count) {
                 dragPotParam_ = info.paramId;
                 beginActiveParamGesture(proc_.apvts().getParameter(pulseparams::spec(info.paramId).apvtsId));
             }
@@ -2482,15 +2591,15 @@ void PulsePanel::mouseDoubleClick(const juce::MouseEvent& e) {
         if (getPotRect(col).contains(lp)) {
             dragPotIdx_ = -1;
             dragPotParam_ = pulseparams::ParamId::Count;
-            if (!snap_.hw.romLoaded) {
-                const auto info = getUpperKnobInfo(actRow, col, page2);
-                if (info.paramId != pulseparams::ParamId::Count) {
-                    const auto& s = pulseparams::spec(info.paramId);
-                    beginActiveParamGesture(proc_.apvts().getParameter(s.apvtsId));
-                    applyEditorParam(info.paramId, s.defaultVal);
-                    endActiveParamGesture();
-                    return;
-                }
+            const auto info = getUpperKnobInfo(actRow, col, page2);
+            if (info.paramId != pulseparams::ParamId::Count) {
+                const auto& s = pulseparams::spec(info.paramId);
+                beginActiveParamGesture(proc_.apvts().getParameter(s.apvtsId));
+                applyEditorParam(info.paramId, s.defaultVal);
+                endActiveParamGesture();
+                const uint8_t potVal = uint8_t(std::clamp(int(std::lround(pulseparams::paramToNorm(s, s.defaultVal) * 255.0f)), 0, 255));
+                proc_.uiSetPot(uint8_t(col), potVal);
+                return;
             }
             endActiveParamGesture();
             proc_.uiSetPot(uint8_t(col), 128);
@@ -2522,11 +2631,11 @@ void PulsePanel::mouseDrag(const juce::MouseEvent& e) {
         const float sens = e.mods.isShiftDown() ? 0.5f : 1.55f;
         dragAccumVal_ = std::clamp(dragAccumVal_ + dy * sens, 0.0f, 255.0f);
         const int v = std::clamp(int(std::round(dragAccumVal_)), 0, 255);
-        proc_.uiSetPot(uint8_t(dragPotIdx_), uint8_t(v));
-        if (!snap_.hw.romLoaded && dragPotParam_ != pulseparams::ParamId::Count) {
+        if (dragPotParam_ != pulseparams::ParamId::Count) {
             const auto& s = pulseparams::spec(dragPotParam_);
             applyEditorParam(dragPotParam_, pulseparams::normToParam(s, float(v) / 255.0f));
         }
+        proc_.uiSetPot(uint8_t(dragPotIdx_), uint8_t(v));
         return;
     }
     if (dragMaster_) {
@@ -2560,8 +2669,7 @@ void PulsePanel::mouseUp(const juce::MouseEvent&) {
 }
 
 void PulsePanel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
-    if (!scrollWheelEnabled_) return;
-    if (wheel.deltaY == 0.0f) return;
+    if (!scrollWheelEnabled_ || wheel.deltaY == 0.0f) return;
     const auto lp = toLogical(e.position);
 
     if (editorExpanded_ && lp.y >= PulseEditorDeck::kDeckTopY) {
@@ -2576,14 +2684,15 @@ void PulsePanel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWhee
     const bool page2 = snap_.hw.shiftPage2;
     for (int col = 0; col < 6; ++col) {
         if (getPotRect(col).contains(lp)) {
-            if (!snap_.hw.romLoaded) {
-                const auto info = getUpperKnobInfo(actRow, col, page2);
-                if (info.paramId != pulseparams::ParamId::Count) {
-                    stepEditorParamByWheel(info.paramId, wheel.deltaY, e.mods.isShiftDown());
-                    return;
-                }
+            const auto info = getUpperKnobInfo(actRow, col, page2);
+            if (info.paramId != pulseparams::ParamId::Count) {
+                stepEditorParamByWheel(info.paramId, wheel.deltaY, e.mods.isShiftDown());
+                const auto& s = pulseparams::spec(info.paramId);
+                const float nextNorm = pulseparams::paramToNorm(s, snap_.getParamValue(info.paramId));
+                proc_.uiSetPot(uint8_t(col), uint8_t(std::clamp(int(std::lround(nextNorm * 255.0f)), 0, 255)));
+                return;
             }
-            const int cur = int(snap_.pots[size_t(col)]);
+            const int cur = int(std::lround(info.norm01 * 255.0f));
             const int next = std::clamp(cur + (wheel.deltaY > 0.0f ? 8 : -8), 0, 255);
             proc_.uiSetPot(uint8_t(col), uint8_t(next));
             return;

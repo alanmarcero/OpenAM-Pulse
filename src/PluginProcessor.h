@@ -278,6 +278,8 @@ private:
     bool hasSavedNvram_ = false;
 
     int tapReleaseSamples_[4]{ 0, 0, 0, 0 };
+    int btnHoldSamples_[4]{ 0, 0, 0, 0 };
+    bool btnPendingRelease_[4]{ false, false, false, false };
     int pendingRowTarget_ = -1;
     int pendingPageTarget_ = -1;
     int pendingStepCooldown_ = 0;
@@ -301,12 +303,18 @@ private:
     bool virtualBtnPrev_[4]{ false, false, false, false };
 
     struct AutoParam {
-        pulseparams::ParamId paramId = pulseparams::ParamId::Cutoff;
+        pulseparams::ParamId paramId = pulseparams::ParamId::Count;
         std::atomic<float>* raw = nullptr;
+        const MidiCcMapping::Entry* ccEntry = nullptr;
         int lastSent = -1;
     };
     std::vector<AutoParam> autoParams_;
     std::atomic<float>* masterGainParam_ = nullptr;
+    const MidiCcMapping::Entry* masterGainCcEntry_ = nullptr;
+    uint64_t lastUndoHash_ = 0;
+    std::array<uint8_t, 128> lastSyncedCcToApvts_{};
+    pulseparams::GlobalState lastSyncedGlobalsToApvts_{};
+    bool hasSyncedCcToApvts_ = false;
 
     // Lock-free UI -> Audio & Audio -> UI transport
     suite::SpscRing<UiCmd, 256> uiCmdFifo_;
@@ -336,8 +344,8 @@ private:
     std::atomic<int> savedEditorH_{ 0 };
 
     std::array<bool, 128> heldNotes_{};
-    float pitchBendNorm_ = 0.0f;
-    float modWheelNorm_ = 0.0f;
+    std::atomic<float> pitchBendNorm_{ 0.0f };
+    std::atomic<float> modWheelNorm_{ 0.0f };
     struct LinearGainRamp {
         float cur = -1.0f, target = 0.0f, step = 0.0f;
         int len = 240, left = 0;

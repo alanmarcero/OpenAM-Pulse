@@ -63,6 +63,7 @@ public:
 private:
     void timerCallback() override;
     void buildNextelTexture();
+    void rebuildStaticBackdropIfNeeded(float scale);
     void releaseActiveMouseInteractions();
 
     // Logical layout geometry (1440 x 810 compact / 1440 x 1260 with Full Editor)
@@ -123,6 +124,12 @@ private:
     OpenAmPulseProcessor& proc_;
     OpenAmPulseProcessor::UiSnapshot snap_;
     juce::Image nextelTile_;
+    juce::Image staticBackdrop_;
+    float staticBackdropScale_ = 0.0f;
+    bool staticBackdropExpanded_ = false;
+    bool hasPaintedOnce_ = false;
+    bool prevHadAudio_ = false;
+    int lastBundledSlot_ = -2;
     PulseEditorDeck editorDeck_;
     bool editorExpanded_ = true;
 

@@ -184,10 +184,11 @@ void OpenAmPulseEditor::togglePatchBrowserOverlay() {
             juce::File::getSpecialLocation(juce::File::userHomeDirectory),
             "*.syx;*.pulsepatch;*.bin;*.rom");
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectMultipleItems,
-                                  [this](const juce::FileChooser& fc) {
-                                      for (const auto& f : fc.getResults()) processor_.importPatchFile(f);
-                                      processor_.rebuildPatchManagerBanks();
-                                      if (patchBrowser_) patchBrowser_->reload();
+                                  [safe = juce::Component::SafePointer<OpenAmPulseEditor>(this)](const juce::FileChooser& fc) {
+                                      if (safe == nullptr) return;
+                                      for (const auto& f : fc.getResults()) safe->processor_.importPatchFile(f);
+                                      safe->processor_.rebuildPatchManagerBanks();
+                                      if (safe->patchBrowser_) safe->patchBrowser_->reload();
                                   });
     };
     cb.onExportSyx = [this] {
@@ -196,9 +197,10 @@ void OpenAmPulseEditor::togglePatchBrowserOverlay() {
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("pulse_patch.syx"),
             "*.syx");
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe = juce::Component::SafePointer<OpenAmPulseEditor>(this)](const juce::FileChooser& fc) {
+                                      if (safe == nullptr) return;
                                       const auto f = fc.getResult();
-                                      if (f != juce::File()) processor_.uiSaveSysexDump(f);
+                                      if (f != juce::File()) safe->processor_.uiSaveSysexDump(f);
                                   });
     };
     cb.onExportZip = [this] {
@@ -207,9 +209,10 @@ void OpenAmPulseEditor::togglePatchBrowserOverlay() {
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("OpenAM-Pulse-Pack.zip"),
             "*.zip");
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe = juce::Component::SafePointer<OpenAmPulseEditor>(this)](const juce::FileChooser& fc) {
+                                      if (safe == nullptr) return;
                                       const auto f = fc.getResult();
-                                      if (f != juce::File()) processor_.exportPatchPackZip(f);
+                                      if (f != juce::File()) safe->processor_.exportPatchPackZip(f);
                                   });
     };
     cb.onCreateUserBank = [this](const juce::String& n) { processor_.createUserPatchBank(n); if (patchBrowser_) patchBrowser_->reload(); };
@@ -242,9 +245,10 @@ void OpenAmPulseEditor::toggleExtendedSettingsOverlay() {
             "Select Waldorf Pulse / Pulse+ v2.01 EPROM (.bin / .rom)",
             juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*.bin;*.rom");
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe = juce::Component::SafePointer<OpenAmPulseEditor>(this)](const juce::FileChooser& fc) {
+                                      if (safe == nullptr) return;
                                       const auto f = fc.getResult();
-                                      if (f.existsAsFile()) processor_.uiLoadRomFile(f);
+                                      if (f.existsAsFile()) safe->processor_.uiLoadRomFile(f);
                                   });
     };
     romInfo.onBackupNvram = [this] {
@@ -252,9 +256,10 @@ void OpenAmPulseEditor::toggleExtendedSettingsOverlay() {
             "Save Pulse 8KB NVRAM Backup",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("pulse_nvram.bin"), "*.bin");
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe = juce::Component::SafePointer<OpenAmPulseEditor>(this)](const juce::FileChooser& fc) {
+                                      if (safe == nullptr) return;
                                       const auto f = fc.getResult();
-                                      if (f != juce::File()) processor_.exportNvramBackup(f);
+                                      if (f != juce::File()) safe->processor_.exportNvramBackup(f);
                                   });
     };
     romInfo.onRestoreNvram = [this] {
@@ -262,9 +267,10 @@ void OpenAmPulseEditor::toggleExtendedSettingsOverlay() {
             "Restore Pulse 8KB NVRAM Backup",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.bin");
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this](const juce::FileChooser& fc) {
+                                  [safe = juce::Component::SafePointer<OpenAmPulseEditor>(this)](const juce::FileChooser& fc) {
+                                      if (safe == nullptr) return;
                                       const auto f = fc.getResult();
-                                      if (f.existsAsFile()) processor_.importNvramBackup(f);
+                                      if (f.existsAsFile()) safe->processor_.importNvramBackup(f);
                                   });
     };
 
@@ -373,12 +379,17 @@ void OpenAmPulseEditor::focusLost(FocusChangeType /*cause*/) {
 }
 
 bool OpenAmPulseEditor::keyPressed(const juce::KeyPress& key) {
-    if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z')) {
-        if (key.getModifiers().isShiftDown()) processor_.performRedo();
-        else                                  processor_.performUndo();
+    if (patchBrowser_ != nullptr || settingsDialog_ != nullptr) return false;
+    if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+        return false;
+    const auto mods = key.getModifiers();
+    if (mods.isCommandDown() && !mods.isAltDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z')) {
+        if (mods.isShiftDown()) processor_.performRedo();
+        else                    processor_.performUndo();
         return true;
     }
-    if (!qwertyEnabled_) return false;
+    if (!qwertyEnabled_ || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown())
+        return false;
     const int code = std::toupper(key.getKeyCode());
     const int note = mapQwertyToMidiNote(code);
     if (note >= 0 && !qwertyDown_[size_t(note)]) {
