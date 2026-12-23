@@ -166,6 +166,9 @@ if(PULSE_BUILD_PLUGIN)
             juce::juce_audio_utils
             juce::juce_gui_extra
             juce::juce_recommended_config_flags)
+        if(MSVC)
+            target_link_options(OpenAmPulseShot PRIVATE /STACK:16777216)
+        endif()
         add_test(NAME pulse_ui_suite_checks COMMAND OpenAmPulseShot --verify-ui)
     endif()
 endif()
