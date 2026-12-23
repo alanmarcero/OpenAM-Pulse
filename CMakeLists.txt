@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 endif()
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -13,6 +13,12 @@ file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PULSE_VERSION LIMIT_COUNT 1)
 string(STRIP "${PULSE_VERSION}" PULSE_VERSION)
 
 project(OpenAMPulse VERSION ${PULSE_VERSION} LANGUAGES C CXX)
+
+if(MSVC)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/Zc:lambda>)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    link_libraries(atomic)
+endif()
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
