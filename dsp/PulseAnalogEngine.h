@@ -131,6 +131,7 @@ private:
     double cycleFracAccum_ = 0.0;
     double shAlpha_ = 0.02;
     double shFastAlpha_ = 0.06;
+    double vcaRelAlpha_ = 0.002;
     double dcAlpha_ = 0.9985;
 
     HardwareOsc osc_[3];

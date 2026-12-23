@@ -47,6 +47,8 @@ void PulseAnalogEngine::setSampleRate(double sr) {
     shAlpha_ = 1.0 - std::exp(-1.0 / (tau * sampleRate_));
     double fastTau = 0.00055; // Snappier tracking for VCA & Filter punch
     shFastAlpha_ = 1.0 - std::exp(-1.0 / (fastTau * sampleRate_));
+    // Smooth OTA VCA release discharge after pedestal turn-off (~6 ms 2-pole RC)
+    vcaRelAlpha_ = 1.0 - std::exp(-1.0 / (0.006 * sampleRate_));
     // AC coupling highpass (~10 Hz)
     dcAlpha_ = std::exp(-2.0 * MoogLadderFilter::kPi * 10.0 / sampleRate_);
     // Sample-rate-invariant analog avalanche noise shaping (~12 kHz 1-pole + constant passband RMS)
@@ -359,8 +361,6 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
 
         double cutDac = shDac_[8].step(double(dac[PulseBoard::DacCutoff]),    shFastAlpha_);
         double resDac = shDac_[9].step(double(dac[PulseBoard::DacResonance]), shAlpha_);
-        double vcaL   = shDac_[10].step(double(dac[PulseBoard::DacVcaLeft])  / 4095.0, shFastAlpha_);
-        double vcaR   = shDac_[11].step(double(dac[PulseBoard::DacVcaRight]) / 4095.0, shFastAlpha_);
 
         // External audio input (Pulse Plus $4007)
         double extSig = 0.0;
@@ -397,11 +397,29 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
         }
 
         // Dual LM13700 Stereo Output VCA & Panner ($400A Left, $400B Right)
-        // Master adds a +$1600 (352/4095) pedestal when non-zero and outputs 0 when silent.
-        static constexpr double kVcaPedestal = 352.0 / 4095.0;
-        static constexpr double kInvVcaSpan = 1.0 / (1.0 - kVcaPedestal);
-        double gainL = (vcaL > kVcaPedestal) ? ((vcaL - kVcaPedestal) * kInvVcaSpan) : 0.0;
-        double gainR = (vcaR > kVcaPedestal) ? ((vcaR - kVcaPedestal) * kInvVcaSpan) : 0.0;
+        // Master adds a +$160 (352/4095) BJT turn-on pedestal and drops to <=352 at release end;
+        // map above-pedestal CV through concave OTA gain before S&H discharge so release tails never chop.
+        const double spanL = static_cast<double>(dac[PulseBoard::DacVcaLeft]) - 352.0;
+        const double spanR = static_cast<double>(dac[PulseBoard::DacVcaRight]) - 352.0;
+        const double uL = (spanL > 0.0) ? (spanL * (1.0 / 3743.0)) : 0.0;
+        const double uR = (spanR > 0.0) ? (spanR * (1.0 / 3743.0)) : 0.0;
+        constexpr double kVcaToe = 0.04;
+        double targetL = uL;
+        if (uL < kVcaToe) {
+            const double tL = uL * (1.0 / kVcaToe);
+            targetL = uL * tL * (2.0 - tL);
+        }
+        double targetR = uR;
+        if (uR < kVcaToe) {
+            const double tR = uR * (1.0 / kVcaToe);
+            targetR = uR * tR * (2.0 - tR);
+        }
+        const double alphaL = (targetL >= shDac_[10].y2) ? shFastAlpha_ : vcaRelAlpha_;
+        const double alphaR = (targetR >= shDac_[11].y2) ? shFastAlpha_ : vcaRelAlpha_;
+        double gainL = shDac_[10].step(targetL, alphaL);
+        double gainR = shDac_[11].step(targetR, alphaR);
+        if (targetL == 0.0 && gainL < 1.0e-7) { shDac_[10].reset(0.0); gainL = 0.0; }
+        if (targetR == 0.0 && gainR < 1.0e-7) { shDac_[11].reset(0.0); gainR = 0.0; }
 
         // Subtle LM13700 linearized OTA warmth + analog output headroom
         double yL = (gainL > 0.0) ? (MoogLadderFilter::fastTanh(filtered * gainL * 1.25) * 0.88) : 0.0;
