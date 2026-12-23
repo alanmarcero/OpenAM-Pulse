@@ -7,6 +7,7 @@
 #include "dsp/PulseAnalogEngine.h"
 #include "emu/PulseBoard.h"
 #include "suite/AbSlots.h"
+#include "suite/AnalogUnisonStrip.h"
 #include "suite/ExtendedSettings.h"
 #include "suite/ExtendedSettingsDialog.h"
 #include "suite/LastSessionState.h"
@@ -385,6 +386,8 @@ private:
     suite::ExtendedSettings extSettings_;
     mutable suite::TripleBuffer<suite::RtSettings> rtSettings_;
     suite::MtsEspClient mtsEsp_;
+    suite::AnalogUnisonEnsemble unisonEnsemble_;
+    suite::AnalogUnisonParamRefs unisonRefs_;
     suite::PostFxRack postFx_;
     suite::SafetyLimiter safetyLimiter_;
     suite::PatchBankManager patchManager_{ "OpenAM-Pulse" };

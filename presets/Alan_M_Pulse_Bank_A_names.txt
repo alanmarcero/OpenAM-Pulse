@@ -1,4 +1,4 @@
-BA AlwaysMoog
+BA AlwaysMono
 BA Bass Sink
 BA CantGetMe
 BA Electro

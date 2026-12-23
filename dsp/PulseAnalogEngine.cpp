@@ -42,7 +42,7 @@ void PulseAnalogEngine::setSampleRate(double sr) {
     sampleRate_ = std::max(8000.0, sr);
     cyclesPerSample_ = PulseBoard::kEClockHz / sampleRate_;
     // 2-pole S&H RC de-zippering time constant: ~1.8 ms (crushes 523.3 Hz DAC ripple below -54 dBc
-    // while preserving the Waldorf Pulse's legendary <2 ms percussive envelope punch!)
+    // while preserving the Pulse's legendary <2 ms percussive envelope punch!)
     double tau = 0.0014;
     shAlpha_ = 1.0 - std::exp(-1.0 / (tau * sampleRate_));
     double fastTau = 0.00055; // Snappier tracking for VCA & Filter punch
@@ -370,14 +370,14 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
             extSig = 0.5 * (eL + eR) * lvlExt;
         }
 
-        // 4-Channel Analog Mixer with authentic Waldorf Pulse warm overdrive into the Moog Ladder!
+        // 4-Channel Analog Mixer with authentic Pulse warm overdrive into the 24 dB Transistor Ladder!
         // Real Pulse mixes up to 3 full-scale oscillators + noise into the ladder input differential pair;
         // pushing mixer levels high saturates the ladder input warmly for that iconic fat Pulse bass!
         double mix = (s1 * lvl1 + s2 * lvl2 + s3 * lvl3 + sNoise * lvlN) * 0.42 + extSig;
         // Gentle analog pre-filter op-amp saturation (keeps clean headroom on 1 osc, warm crunch on 3 oscs)
         double mixDriven = MoogLadderFilter::fastTanh(mix * 1.15) * 0.92;
 
-        // 24 dB/oct Discrete Moog-Source Transistor Ladder VCF
+        // 24 dB/oct Discrete Transistor Ladder VCF
         if (std::abs(cutDac - cachedCutDac_) > 1e-6) {
             cachedCutDac_ = cutDac;
             lastCutoffHz_ = MoogLadderFilter::cutoffDacToHz(cutDac);

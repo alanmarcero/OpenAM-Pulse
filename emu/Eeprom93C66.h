@@ -6,13 +6,13 @@
 namespace pulse {
 
 // Bit-banged 93C66 (256 x 16-bit = 512 bytes) Microwire Serial EEPROM.
-// Three 93C66 chips are wired to the Waldorf Pulse Slave 68HC11E1:
+// Three 93C66 chips are wired to the Pulse Slave 68HC11E1:
 //   CS0 = PORTB.7, CS1 = PORTC.7, CS2 = PORTC.4
 //   SK  = PORTC.6 (rising edge clocks DI in / shifts DO out)
 //   DI  = PORTB.6
 //   DO  = PORTA.2 (shared tri-state output when CS high)
 //
-// Exact bit protocol used by Waldorf Slave firmware ($00A9, $B7A1, $B7CE):
+// Exact bit protocol used by Slave firmware ($00A9, $B7A1, $B7CE):
 //   EWEN : 4 bits 0100 ($40>>4) + 16 bits $F0 $F0 -> write enable
 //   READ : 4 bits 0110 ($60>>4) + 8-bit addr -> shifts out 16-bit word MSB-first on DO
 //   WRITE: 4 bits 0101 ($50>>4) + 8-bit addr + 16-bit data -> writes word at addr

@@ -10,7 +10,7 @@
 
 namespace pulseui {
 
-// Authentic 1995 Waldorf Pulse / Pulse+ 2U Nextel faceplate paired with a
+// Authentic 1995 Pulse / Pulse+ 2U Nextel faceplate paired with a
 // recessed analog telemetry strip, Pulse-styled performance deck, and an
 // additive 72-parameter Full Parameter Editor deck underneath.
 class PulsePanel : public juce::Component, private juce::Timer {
@@ -29,7 +29,10 @@ public:
     bool isEditorExpanded() const { return editorExpanded_; }
     void setEditorExpanded(bool expanded);
     int currentLogicalH() const { return editorExpanded_ ? kExpandedH : kCompactH; }
-    void setScrollWheelEnabled(bool enabled) noexcept { scrollWheelEnabled_ = enabled; }
+    void setScrollWheelEnabled(bool enabled) noexcept {
+        scrollWheelEnabled_ = enabled;
+        unisonStrip_.setScrollWheelEnabled(enabled);
+    }
 
     std::function<void(const juce::String&, const juce::String&, int, bool, bool, const juce::String&)> onHoverInfo;
 
@@ -52,6 +55,7 @@ public:
     std::function<void(bool)> onEditorExpandedChanged;
 
     void paint(juce::Graphics& g) override;
+    void resized() override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
@@ -65,6 +69,8 @@ private:
     void buildNextelTexture();
     void rebuildStaticBackdropIfNeeded(float scale);
     void releaseActiveMouseInteractions();
+    void layoutUnisonStrip();
+    juce::Rectangle<float> getUnisonRect() const noexcept { return { 401.0f, 332.0f, 202.0f, 106.0f }; }
 
     // Logical layout geometry (1440 x 810 compact / 1440 x 1260 with Full Editor)
     juce::Point<float> toLogical(juce::Point<float> p) const;
@@ -105,11 +111,11 @@ private:
     void draw7SegDisplay(juce::Graphics& g) const;
     void drawMitered7SegDigit(juce::Graphics& g, juce::Rectangle<float> r, uint8_t segMask) const;
     void drawPulseLogo(juce::Graphics& g) const;
-    void drawWaldorfLogo(juce::Graphics& g) const;
+    void drawBrandLogo(juce::Graphics& g) const;
     void drawHardwareButtons(juce::Graphics& g) const;
     void drawParameterMatrix(juce::Graphics& g) const;
     void drawKnobsStrip(juce::Graphics& g) const;
-    void drawWaldorfKnob(juce::Graphics& g, juce::Rectangle<float> r, float liveNorm01,
+    void drawPulseKnob(juce::Graphics& g, juce::Rectangle<float> r, float liveNorm01,
                          const juce::String& shortLabel, const juce::String& valueStr,
                          bool isRedKnob, bool bipolar, bool hovered, bool dragging,
                          bool page2Accent) const;
@@ -161,6 +167,7 @@ private:
     int openMenuCount_ = 0;
     bool isDestroying_ = false;
     bool scrollWheelEnabled_ = true;
+    suite::AnalogUnisonStrip unisonStrip_;
     std::unique_ptr<juce::FileChooser> fileChooser_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PulsePanel)

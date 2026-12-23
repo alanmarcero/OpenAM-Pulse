@@ -9,7 +9,7 @@
 
 namespace pulse {
 
-// Circuit-level Waldorf Pulse / Pulse+ Analog Voice Board DSP.
+// Circuit-level Pulse / Pulse+ Analog Voice Board DSP.
 // Driven 100% by the live Dual-MC68HC11E1 digital board:
 //  - Slave 68HC11E1 OC1..OC5 cycle-exact hardware timer edges (3.000 MHz E-clock precision!)
 //  - Slave 68HC11E1 PORTB[5:0] analog waveshaper mux switches
@@ -20,7 +20,7 @@ namespace pulse {
 //   [OSC 2 (OC3/OC2)]  --> 4-ch Analog Mixer + Drive ($4000..$4003, + $4007 ExtIn on Pulse+)
 //   [OSC 3 (OC1)]      /      |
 //   [Avalanche Noise]  /      v
-//                     24 dB/oct Moog-Source Transistor Ladder VCF ($4008 Cutoff, $4009 Res)
+//                     24 dB/oct Discrete Transistor Ladder VCF ($4008 Cutoff, $4009 Res)
 //                             |  (zero-crossing comparator -> Master IC1/PA2 for CAL!)
 //                             v
 //                     Dual LM13700 Stereo OTA VCA & Panner ($400A Left, $400B Right)

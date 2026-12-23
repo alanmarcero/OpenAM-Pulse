@@ -23,7 +23,7 @@ struct OscTimerEvent {
     bool forced = false;     // CFORC hard-sync force
 };
 
-// Complete Waldorf Pulse / Pulse+ digital hardware board:
+// Complete Pulse / Pulse+ digital hardware board:
 //  - Master MC68HC11E1 (IC1007) @ 3.000 MHz E-clock (12.000 MHz crystal) + 32 KB EPROM (27C256)
 //  - Slave  MC68HC11E1 (IC1011) @ 3.000 MHz E-clock in Special Bootstrap Mode (bootloaded by Master!)
 //  - 3 x 93C66 (256x16-bit) Microwire Serial EEPROMs on Slave for 40 User RAM patches
@@ -56,8 +56,8 @@ public:
         DacOsc2Slope  = 5,  // $4005
         DacOsc3Slope  = 6,  // $4006
         DacExtInLevel = 7,  // $4007 (Pulse Plus External Audio In VCA)
-        DacCutoff     = 8,  // $4008 (24 dB/oct Moog Ladder Cutoff CV)
-        DacResonance  = 9,  // $4009 (24 dB/oct Moog Ladder Resonance CV)
+        DacCutoff     = 8,  // $4008 (24 dB/oct Transistor Ladder Cutoff CV)
+        DacResonance  = 9,  // $4009 (24 dB/oct Transistor Ladder Resonance CV)
         DacVcaLeft    = 10, // $400A (Stereo OTA VCA Left)
         DacVcaRight   = 11, // $400B (Stereo OTA VCA Right)
         DacGateOut    = 14, // $400E (Pulse Plus Gate Out)
@@ -95,7 +95,7 @@ public:
 
     PulseBoard();
 
-    // Load 32 KB EPROM binary (Waldorf Pulse v201 or Pulse Plus v201)
+    // Load 32 KB EPROM binary (Pulse v201 or Pulse Plus v201)
     bool loadRom(const uint8_t* data, size_t size);
     bool loadRomFile(const std::string& path);
     bool isRomLoaded() const { return romLoaded_; }

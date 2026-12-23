@@ -1,4 +1,4 @@
-# OpenAM-Pulse — Hardware-Level Waldorf Pulse / Pulse+ Synthesizer Emulator (VST3 / AU / LV2 / CLAP / Standalone)
+# OpenAM-Pulse — Hardware-Level Pulse / Pulse+ Synthesizer Emulator (VST3 / AU / LV2 / CLAP / Standalone)
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
@@ -54,7 +54,7 @@ if(PULSE_BUILD_TESTS)
 
     add_executable(test_pulse_hw tests/test_pulse_hw.cpp)
     target_link_libraries(test_pulse_hw PRIVATE pulse_core)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/Waldorf Pulse v201.bin")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/pulse_v201.bin" OR EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/pulse.bin" OR EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/Waldorf Pulse v201.bin")
         add_test(NAME pulse_hw_rom_tests COMMAND test_pulse_hw WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     endif()
 

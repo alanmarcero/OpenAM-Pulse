@@ -85,7 +85,7 @@ const char* getFactoryPatchHint(int idx0to99) {
     if (idx0to99 < 40)  return "USER RAM";
     static constexpr const char* kRomHints[59] = {
         "ANALOG BASS", "ACID LINE", "PULSE LEAD", "SYNC SCREAM", "SUB WEIGHT",
-        "MOOG FUNK", "SAW STACK", "PWM PAD", "RESO ZAP", "TECHNO BASS",
+        "LADDER FUNK", "SAW STACK", "PWM PAD", "RESO ZAP", "TECHNO BASS",
         "DARK ARPEG", "CROSS MOD", "FAT UNISON", "DIRTY 303", "SQUARE SUB",
         "BRASS STAB", "PLUCK SEQ", "KICK DRUM", "SNARE HIT", "NOISE SWEEP",
         "FM BELL", "LASER FX", "DEEP HOUSE", "TRANCE ARP", "MONO LEAD",
@@ -95,7 +95,7 @@ const char* getFactoryPatchHint(int idx0to99) {
         "POWER FIFTH", "GROWL BASS", "SHARP LEAD", "CHIRP ARP", "LIQUID ACID",
         "RING BELL", "DARK TECH", "BUZZ SAW", "HOLLOW PWM", "VELO BASS",
         "MOD MATRIX", "PANNING ARP", "RESO LEAD", "SUB DROP", "RAVE STAB",
-        "CLASSIC MOOG", "WALDORF FAT", "INIT SAW", "TEST TONE"
+        "CLASSIC LADDER", "ANALOG FAT", "INIT SAW", "TEST TONE"
     };
     return kRomHints[idx0to99 - 40];
 }
@@ -134,6 +134,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAmPulseProcessor::create
     layout.add(std::move(fltGrp));
     layout.add(std::move(modGrp));
     layout.add(std::move(arpGrp));
+    layout.add(suite::createAnalogUnisonParamGroup());
     return layout;
 }
 
@@ -160,6 +161,8 @@ OpenAmPulseProcessor::OpenAmPulseProcessor()
     }
     masterGainParam_ = apvts_.getRawParameterValue("master_gain");
     masterGainCcEntry_ = midiCc_.findEntry(masterGainParam_);
+    unisonRefs_.bind(apvts_);
+    unisonEnsemble_.prepare(48000.0);
 
     // Pre-allocate default RT scratch buffers so even early processBlock calls before prepareToPlay never allocate
     rtExtL_.assign(2048, 0.0f);
@@ -175,7 +178,7 @@ OpenAmPulseProcessor::OpenAmPulseProcessor()
         extSettings_.loadDefaults("OpenAM-Pulse");
         patchManager_.loadDatabase();
     }
-    // Phase 3 Post-FX bypassed by default for authentic dry Waldorf analog playback
+    // Phase 3 Post-FX bypassed by default for authentic dry analog playback
     rtSettings_.publish(extSettings_.rt);
 
     discoverRoms();
@@ -316,8 +319,8 @@ void OpenAmPulseProcessor::discoverRoms() {
         devRoms
     };
 
-    const char* pulseNames[] = { "Waldorf Pulse v201.bin", "waldorf_pulse_v201.bin", "pulse.bin" };
-    const char* plusNames[]  = { "Waldorf Pulse Plus v201.bin", "waldorf_pulse_plus_v201.bin", "pulse_plus.bin" };
+    const char* pulseNames[] = { "pulse_v201.bin", "pulse.bin", "Waldorf Pulse v201.bin", "waldorf_pulse_v201.bin" };
+    const char* plusNames[]  = { "pulse_plus_v201.bin", "pulse_plus.bin", "Waldorf Pulse Plus v201.bin", "waldorf_pulse_plus_v201.bin" };
 
     for (const auto& dir : searchDirs) {
         if (pulseRomBytes_.empty()) {
@@ -392,6 +395,7 @@ void OpenAmPulseProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
         sampleRate_ = std::max(8000.0, sampleRate);
         engine_.setSampleRate(sampleRate_);
         masterGainRamp_.prepare(sampleRate_);
+        unisonEnsemble_.prepare(sampleRate_);
         postFx_.prepare(sampleRate_);
         safetyLimiter_.prepare(sampleRate_);
         const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
@@ -410,7 +414,10 @@ void OpenAmPulseProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     setLatencySamples(latency);
 }
 
-void OpenAmPulseProcessor::releaseResources() {}
+void OpenAmPulseProcessor::releaseResources() {
+    std::lock_guard<std::mutex> lock(hwMutex_);
+    unisonEnsemble_.reset();
+}
 
 void OpenAmPulseProcessor::reset() {
     std::lock_guard<std::mutex> lock(hwMutex_);
@@ -430,6 +437,7 @@ void OpenAmPulseProcessor::reset() {
     board_.queueMidiMessage(cc120, 3);
     midiOutFramer_.reset();
     masterGainRamp_.snap();
+    unisonEnsemble_.reset();
     safetyLimiter_.reset();
     postFx_.reset();
 }
@@ -677,7 +685,7 @@ bool OpenAmPulseProcessor::uiSaveSysexDump(const juce::File& file) {
             return file.replaceWithData(d.data.data(), d.len);
     }
 
-    // Fallback offline Waldorf Pulse Program Dump (77 bytes) in exact wire order
+    // Fallback offline Pulse Program Dump (77 bytes) in exact wire order
     std::lock_guard<std::mutex> lock(hwMutex_);
     std::array<uint8_t, 77> syx{};
     pulseparams::buildProgramDumpSysex(syx.data(), uint8_t(prog & 0x7F), ccState_);
@@ -926,6 +934,7 @@ void OpenAmPulseProcessor::processUiCommandsLocked() {
                 const uint8_t cc120[3] = { static_cast<uint8_t>(0xB0 | activeCh), 120, 0 };
                 board_.queueMidiMessage(cc123, 3);
                 board_.queueMidiMessage(cc120, 3);
+                unisonEnsemble_.reset();
                 safetyLimiter_.reset();
                 postFx_.reset();
                 break;
@@ -1094,7 +1103,7 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             if (cc == 120 || cc == 123) {
                 heldNotes_.fill(false);
                 board_.queueMidiMessage(raw, size_t(sz));
-                if (cc == 120) { safetyLimiter_.reset(); postFx_.reset(); }
+                if (cc == 120) { unisonEnsemble_.reset(); safetyLimiter_.reset(); postFx_.reset(); }
                 return;
             }
             if (cc == 121) {
@@ -1184,6 +1193,8 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         rtTmpL_[size_t(i)] *= g;
         rtTmpR_[size_t(i)] *= g;
     }
+
+    unisonEnsemble_.process(rtTmpL_.data(), rtTmpR_.data(), safeN, unisonRefs_.read());
 
     // Phase 3 optional bypassable Studio Post-FX Rack (bypassed by default!)
     postFx_.process(rtTmpL_.data(), rtTmpR_.data(), safeN, rt.postFx, hostBpm);
@@ -1398,13 +1409,13 @@ suite::HardwareRomInfo OpenAmPulseProcessor::buildHardwareRomInfo() const {
     std::lock_guard<std::mutex> lock(hwMutex_);
     suite::HardwareRomInfo info;
     info.isHardwareEmulator = true;
-    info.expectedFiles = "Waldorf Pulse / Pulse+ v2.01 32 KB EPROM (Waldorf Pulse v201.bin / Waldorf Pulse Plus v201.bin)";
+    info.expectedFiles = "Pulse / Pulse+ v2.01 32 KB EPROM (pulse_v201.bin / pulse_plus_v201.bin)";
     info.loadedPath = usingPulsePlus_ ? pulsePlusRomPath_ : pulseRomPath_;
     info.sha256 = juce::String(loadedRomSha256_);
     info.crc32Hex = board_.isRomLoaded() ? juce::String::formatted("0x%08X", loadedRomCrc32_) : "";
     info.firmwareRevision = juce::String(romStatusBuf_);
     info.dspTelemetry = juce::String::formatted(
-        "Dual MC68HC11E1 + 3x VCO + 24 dB Moog Ladder | Load %.1f%%", lastCpuPct_);
+        "Dual MC68HC11E1 + 3x VCO + 24 dB Transistor Ladder | Load %.1f%%", lastCpuPct_);
     return info;
 }
 
@@ -1526,9 +1537,15 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
                                       "glbMidiCh", "glbDevId", "usePulsePlus", "program", "editorExpanded" })
                 cleanParams.removeProperty(prop, nullptr);
             apvts_.replaceState(cleanParams);
+            suite::resetMissingUnisonParams(apvts_, xml.get());
         } else {
-            if (auto paramsTree = root.getChildWithName(apvts_.state.getType()); paramsTree.isValid())
+            if (auto paramsTree = root.getChildWithName(apvts_.state.getType()); paramsTree.isValid()) {
                 apvts_.replaceState(paramsTree.createCopy());
+                const auto paramsXml = paramsTree.createXml();
+                suite::resetMissingUnisonParams(apvts_, paramsXml.get());
+            } else {
+                suite::resetMissingUnisonParams(apvts_, nullptr);
+            }
         }
         if (prevLock && masterGainParam != nullptr)
             masterGainParam->setValueNotifyingHost(prevMasterGainNorm);
@@ -1546,6 +1563,7 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
         }
 
         std::lock_guard<std::mutex> lock(hwMutex_);
+        unisonEnsemble_.reset();
         sysexTxFifo_.clear();
         uiCmdFifo_.clear();
         pendingBundledMask_ = 0;
@@ -1707,7 +1725,7 @@ void OpenAmPulseProcessor::rebuildPatchManagerBanks() {
     {
         suite::BankRecord b;
         b.id = "factory_rom";
-        b.name = "Waldorf Factory ROM (P41-P99 + Prn)";
+        b.name = "Pulse Factory ROM (P41-P99 + Prn)";
         b.kind = suite::BankKind::Factory;
         b.readOnly = true;
         b.originalIndex = 2;
@@ -1863,7 +1881,8 @@ void OpenAmPulseProcessor::mutateCurrentPatch(float amount) {
         [this](const juce::String& id) { return midiCc_.isLocked(id); },
         [this](const juce::String& id) {
             return (extSettings_.rt.lockMasterSection && id == "master_gain")
-                || id.startsWith("glb_");
+                || id.startsWith("glb_")
+                || id.startsWith("openam_unison_");
         },
         static_cast<uint32_t>(juce::Time::getMillisecondCounter()));
     patchDirty_.store(true, std::memory_order_relaxed);
@@ -1969,8 +1988,11 @@ void OpenAmPulseProcessor::applyPatchStateBlock(const juce::MemoryBlock& mb, boo
             }
         }
     }
-    if (auto paramsTree = t.getChildWithName(apvts_.state.getType()); paramsTree.isValid())
+    if (auto paramsTree = t.getChildWithName(apvts_.state.getType()); paramsTree.isValid()) {
         apvts_.replaceState(paramsTree.createCopy());
+        const auto paramsXml = paramsTree.createXml();
+        suite::resetMissingUnisonParams(apvts_, paramsXml.get());
+    }
     for (const auto& [ranged, val] : preserved)
         ranged->setValueNotifyingHost(val);
     std::lock_guard<std::mutex> lock(hwMutex_);

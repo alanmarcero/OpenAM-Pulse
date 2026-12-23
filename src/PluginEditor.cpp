@@ -180,7 +180,7 @@ void OpenAmPulseEditor::togglePatchBrowserOverlay() {
     cb.onPastePatch = [this] { processor_.pastePatchFromClipboard(); };
     cb.onImportFiles = [this] {
         fileChooser_ = std::make_unique<juce::FileChooser>(
-            "Import Waldorf Pulse Patches / SysEx / ROM",
+            "Import Pulse Patches / SysEx / ROM",
             juce::File::getSpecialLocation(juce::File::userHomeDirectory),
             "*.syx;*.pulsepatch;*.bin;*.rom");
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectMultipleItems,
@@ -193,7 +193,7 @@ void OpenAmPulseEditor::togglePatchBrowserOverlay() {
     };
     cb.onExportSyx = [this] {
         fileChooser_ = std::make_unique<juce::FileChooser>(
-            "Export Waldorf Pulse Program SysEx (.syx)",
+            "Export Pulse Program SysEx (.syx)",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("pulse_patch.syx"),
             "*.syx");
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
@@ -205,7 +205,7 @@ void OpenAmPulseEditor::togglePatchBrowserOverlay() {
     };
     cb.onExportZip = [this] {
         fileChooser_ = std::make_unique<juce::FileChooser>(
-            "Export Waldorf Pulse Patch Pack (.zip)",
+            "Export Pulse Patch Pack (.zip)",
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("OpenAM-Pulse-Pack.zip"),
             "*.zip");
         fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
@@ -242,7 +242,7 @@ void OpenAmPulseEditor::toggleExtendedSettingsOverlay() {
     auto romInfo = processor_.buildHardwareRomInfo();
     romInfo.onBrowseRom = [this] {
         fileChooser_ = std::make_unique<juce::FileChooser>(
-            "Select Waldorf Pulse / Pulse+ v2.01 EPROM (.bin / .rom)",
+            "Select Pulse / Pulse+ v2.01 EPROM (.bin / .rom)",
             juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*.bin;*.rom");
         fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                   [safe = juce::Component::SafePointer<OpenAmPulseEditor>(this)](const juce::FileChooser& fc) {
@@ -333,7 +333,7 @@ void OpenAmPulseEditor::paintOverChildren(juce::Graphics& g) {
     g.drawRoundedRectangle(b, 10.0f, 2.5f);
     g.setFont(juce::Font(juce::FontOptions(22.0f).withStyle("Bold")));
     g.setColour(juce::Colours::white);
-    g.drawText("DROP WALDORF PULSE / PULSE+ EPROM (.BIN) OR SYSEX (.SYX)",
+    g.drawText("DROP PULSE / PULSE+ EPROM (.BIN) OR SYSEX (.SYX)",
                b.toNearestInt(), juce::Justification::centred);
 }
 
