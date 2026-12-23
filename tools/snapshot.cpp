@@ -1,3 +1,4 @@
+#include <algorithm>
 // Headless host verification + high-resolution PNG screenshot renderer for OpenAM-Pulse.
 // Boots the real Waldorf Pulse Dual-68HC11E1 firmware when ROMs are present in roms/, or falls
 // back to a realistic Moog-ladder preview snapshot for headless UI verification without proprietary ROMs.
@@ -1244,6 +1245,9 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
 } // namespace
 
 int main(int argc, char** argv) {
+#if JUCE_LINUX
+    juce::JUCEApplicationBase::createInstance = []() -> juce::JUCEApplicationBase* { return nullptr; };
+#endif
     juce::ScopedJuceInitialiser_GUI gui;
 
     bool testUiOnly = false;

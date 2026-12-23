@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "dsp/MoogLadderFilter.h"
 
 #include <cmath>
