@@ -154,6 +154,52 @@ static void testRomFullAudioAndFeatures(const std::string& romPath, const char* 
         CHECK(pedestalHits > 0 && maxNearPedestal < 0.02f,
               "Decaying VCA tail crosses DAC12=352 cleanly without pedestal jump");
         pumpAudioMs(80);
+
+        // Verify smooth 10 ms RMS release tail across both medium (CC21=42) and fast (CC21=0) release
+        const uint8_t relRates[2] = { 42, 0 };
+        int ri = 0;
+        while (ri < 2) {
+            const uint8_t relSetup[] = {
+                0xB0, 10, 64, 0xB0, 18, 0, 0xB0, 20, 127, 0xB0, 21, relRates[ri], 0x90, 57, 127
+            };
+            sendCcsSpaced(relSetup, sizeof(relSetup));
+            pumpAudioMs(100);
+            board.queueMidiMessage(tailOff, 3);
+
+            std::vector<float> winL(480), winR(480);
+            double firstRms = 0.0;
+            double lastRms = 0.0;
+            double prevRms = -1.0;
+            double maxDropDb = 0.0;
+            int quietTailWindows = 0;
+            bool abruptCliff = false;
+            int w = 0;
+            while (w < 80) {
+                engine.renderBlock(board, winL.data(), winR.data(), 480);
+                double sq = 0.0;
+                int s = 0;
+                while (s < 480) {
+                    sq += 0.5 * (double(winL[size_t(s)]) * winL[size_t(s)] + double(winR[size_t(s)]) * winR[size_t(s)]);
+                    ++s;
+                }
+                const double rms = std::sqrt(sq / 480.0);
+                if (w == 0) firstRms = rms;
+                lastRms = rms;
+                if (rms > 1.5e-6 && rms < 5.0e-4) ++quietTailWindows;
+                if (prevRms > 0.0126 && rms < 1.5e-5) abruptCliff = true;
+                if (prevRms > 0.0 && rms > 1.5e-5) {
+                    const double dropDb = 20.0 * std::log10(prevRms / rms);
+                    maxDropDb = std::max(maxDropDb, dropDb);
+                }
+                prevRms = rms;
+                ++w;
+            }
+            std::printf("  Release tail (CC21=%u): first=%.4f last=%.7f maxDrop=%.2f dB quietWins=%d\n",
+                        relRates[ri], firstRms, lastRms, maxDropDb, quietTailWindows);
+            CHECK(firstRms > 0.02 && !abruptCliff && maxDropDb < 14.0 && quietTailWindows >= 2 && lastRms < 1.0e-6,
+                  "Pulse VCA release fades smoothly through <-66 dB tail to silence without abrupt cutoff");
+            ++ri;
+        }
     }
 
     // 3c. OSC 2 Hard Sync OC1M=$E0 timing and free-running pitch integrity
