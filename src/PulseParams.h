@@ -494,7 +494,7 @@ inline void clampAllKnownCcs(std::array<uint8_t, 128>& ccOut) {
     }
 }
 
-// Single source of truth mapping the 1995 Waldorf Pulse 6x6 front-panel matrix to ParamId.
+// Single source of truth mapping the 1995 Pulse 6x6 front-panel matrix to ParamId.
 // Returns ParamId::Count for matrix utility selectors (Mod Unit Select, GLB Select/Value).
 inline ParamId matrixCellParam(int row, int col, bool page2, bool usingPulsePlus, int modSlot) {
     if (row < 0 || row > 5 || col < 0 || col > 5) return ParamId::Count;
@@ -552,7 +552,7 @@ inline void writeGlobalParam(GlobalState& g, ParamId id, int val) {
     }
 }
 
-// Waldorf Pulse Global Parameter Dump (Manual Appendix C, p. 66): 12 bytes
+// Pulse Global Parameter Dump (Manual Appendix C, p. 66): 12 bytes
 inline size_t buildGlobalDumpSysex(uint8_t out[12], const GlobalState& g) {
     const uint8_t b5 = static_cast<uint8_t>(std::clamp<int>(g.startupProgram, 0, 99));
     const uint8_t b6 = static_cast<uint8_t>(std::clamp<int>(g.masterTune, 54, 74));
@@ -594,7 +594,7 @@ inline bool parseGlobalDumpSysex(const uint8_t* data, size_t len, GlobalState& o
     return true;
 }
 
-// Exact CC mapping for Waldorf Pulse Program Dump payload bytes 6..73 (68 parameters)
+// Exact CC mapping for Pulse Program Dump payload bytes 6..73 (68 parameters)
 inline constexpr uint8_t kProgramDumpByteToCc[68] = {
     32, 33, 34, 35,           // 6..9:   Osc1 Semi, Tune, Shape, PW
     36, 37, 38, 39, 41, 40,   // 10..15: Osc2 Semi, Tune, Shape, PW, Sync, Keytrack
@@ -614,7 +614,7 @@ inline constexpr uint8_t kProgramDumpByteToCc[68] = {
     49, 22, 23                // 71..73: Pulse+ External Level, CV2 Src, CV2 Amt
 };
 
-// Build a valid 77-byte Waldorf Pulse Single Program Dump ($00) in wire order
+// Build a valid 77-byte Pulse Single Program Dump ($00) in wire order
 inline size_t buildProgramDumpSysex(uint8_t out[77], uint8_t prog, const std::array<uint8_t, 128>& ccIn) {
     out[0] = 0xF0;
     out[1] = 0x3E;
@@ -638,7 +638,7 @@ inline size_t buildProgramDumpSysex(uint8_t out[77], uint8_t prog, const std::ar
     return 77;
 }
 
-// Waldorf Pulse Single Program Dump ($00) / Bulk Dump ($01) parser (Manual Appendix C, bytes 6..73)
+// Pulse Single Program Dump ($00) / Bulk Dump ($01) parser (Manual Appendix C, bytes 6..73)
 inline bool parseProgramDumpSysex(const uint8_t* data, size_t len, std::array<uint8_t, 128>& ccOut) {
     if (data == nullptr || len != 77) return false;
     if (data[0] != 0xF0 || data[1] != 0x3E || data[2] != 0x0B) return false;

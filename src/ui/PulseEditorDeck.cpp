@@ -346,7 +346,7 @@ void PulseEditorDeck::drawMiniKnob(juce::Graphics& g,
     g.setColour(juce::Colour(0x8803060A));
     g.fillEllipse(cx - skirtR + 1.8f, cy - skirtR + 3.8f, skirtR * 2.0f, skirtR * 2.0f);
 
-    // Tapered Waldorf knob skirt
+    // Tapered knob skirt
     const juce::Colour skirtTop = isRed ? juce::Colour(0xFFD8281D) : juce::Colour(0xFF495464);
     const juce::Colour skirtBot = isRed ? juce::Colour(0xFF6B0D0A) : juce::Colour(0xFF1A202B);
     juce::ColourGradient skirtG(skirtTop.withMultipliedAlpha(alpha), cx - skirtR * 0.6f, cy - skirtR * 0.7f,
@@ -623,7 +623,7 @@ void PulseEditorDeck::paint(juce::Graphics& g,
         g.fillRect(body);
     }
 
-    // 3. Matching beveled gunmetal Waldorf side cheeks extending cleanly down to y = 1260
+    // 3. Matching beveled gunmetal side cheeks extending cleanly down to y = 1260
     auto drawCheek = [&](float x, bool isLeft) {
         const juce::Rectangle<float> cheek(x, kDeckTopY + 2.0f, 44.0f, kDeckHeight - 2.0f);
         juce::ColourGradient cg(juce::Colour(isLeft ? 0xFF232C3B : 0xFF141B25), x, kDeckTopY,
@@ -651,7 +651,7 @@ void PulseEditorDeck::paint(juce::Graphics& g,
 
         g.setColour(juce::Colour(epal::kSilkDim));
         g.setFont(juce::FontOptions(9.2f, juce::Font::bold));
-        g.drawText(juce::String(juce::CharPointer_UTF8("\xC2\xB7  ALL 72 WALDORF PULSE / PULSE+ PARAMETERS")),
+        g.drawText(juce::String(juce::CharPointer_UTF8("\xC2\xB7  ALL 72 PULSE / PULSE+ PARAMETERS")),
                    244, int(kDeckTopY + 7.0f), 310, 16, juce::Justification::centredLeft, false);
 
         // Dynamic live parameter inspection readout on the right (or subtle interaction legend when idle)
@@ -694,7 +694,7 @@ void PulseEditorDeck::paint(juce::Graphics& g,
         }
     }
 
-    // 5. Render all 17 authentic Waldorf Nextel Module Cards (12 Rows 1-3 + 5 Row 4 Mod/CV2 Slots)
+    // 5. Render all 17 authentic Nextel Module Cards (12 Rows 1-3 + 5 Row 4 Mod/CV2 Slots)
     for (const auto& card : cards_) {
         const auto cb = card.bounds;
         const bool cardDimmed = card.pulsePlusCard && !snap.usingPulsePlus;
@@ -752,7 +752,7 @@ void PulseEditorDeck::paint(juce::Graphics& g,
         }
     }
 
-    // 6. Render all 72 individual Waldorf parameter controls
+    // 6. Render all 72 individual parameter controls
     for (size_t i = 0; i < slots_.size(); ++i) {
         const auto& slot = slots_[i];
         const auto& s = pulseparams::spec(slot.id);

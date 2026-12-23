@@ -9,8 +9,8 @@
 
 namespace pulseui {
 
-// Additive 1995 Waldorf Nextel Full Parameter Editor Deck (y = 810..1260 in 1440-wide logical space).
-// Exposes all 72 Waldorf Pulse / Pulse+ parameters (68 sound CCs + 4 Global SysEx params) with
+// Additive 1995 Nextel Full Parameter Editor Deck (y = 810..1260 in 1440-wide logical space).
+// Exposes all 72 Pulse / Pulse+ parameters (68 sound CCs + 4 Global SysEx params) with
 // zero removals from the authentic upper hardware faceplate and keyboard.
 class PulseEditorDeck {
 public:

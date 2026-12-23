@@ -8,7 +8,7 @@ namespace pulseui {
 
 namespace {
 
-// 1995 Waldorf Pulse / Pulse+ Nextel Palette
+// 1995 Pulse / Pulse+ Nextel Palette
 namespace pal {
     constexpr uint32_t kBgOuter       = 0xFF0E131B;
     constexpr uint32_t kHeaderTop     = 0xFF1A222E;
@@ -150,7 +150,7 @@ bool isBlackKey(int note) {
     return n == 1 || n == 3 || n == 6 || n == 8 || n == 10;
 }
 
-// Draws a crisp horizontal Waldorf silkscreen dual-page label ("Page1 / Page2")
+// Draws a crisp horizontal silkscreen dual-page label ("Page1 / Page2")
 void drawSilkLabel(juce::Graphics& g, juce::Rectangle<float> r,
                    const char* p1, const char* p2,
                    bool rowActive, bool page2Active,
@@ -200,7 +200,7 @@ void drawSilkLabel(juce::Graphics& g, juce::Rectangle<float> r,
     g.drawText(s2, x + w1 + ws + pad * 2.0f, r.getY(), w2 + 4.0f, r.getHeight(), juce::Justification::centredLeft, false);
 }
 
-// Draws the iconic right-slanted inverted Waldorf category pill tag inside a matrix box
+// Draws the iconic right-slanted inverted category pill tag inside a matrix box
 void drawSlantedTag(juce::Graphics& g, juce::Rectangle<float> box, float tagW,
                     const char* label, juce::Colour fillCol, juce::Colour textCol,
                     const char* coralSuffix = nullptr) {
@@ -240,13 +240,59 @@ void drawSlantedTag(juce::Graphics& g, juce::Rectangle<float> box, float tagW,
     g.drawText(sSuf, sx + wMain, tr.getY(), wSuf + 3.0f, tr.getHeight(), juce::Justification::centredLeft, false);
 }
 
+suite::AnalogUnisonStrip::Theme makePulseUnisonTheme() {
+    suite::AnalogUnisonStrip::Theme t;
+    t.layout = suite::AnalogUnisonStrip::LayoutKind::CompactBox;
+    t.controlKind = suite::AnalogUnisonStrip::ControlKind::RotaryKnob;
+    t.drawWell = true;
+    t.roundLed = true;
+    t.cornerRadius = 4.0f;
+
+    t.wellTop = juce::Colour(0xFF17202D);
+    t.wellBot = juce::Colour(0xFF101722);
+    t.wellBorder = juce::Colour(0xCC4B5B73);
+    t.ruleCol = juce::Colour(pal::kCoral);
+    t.headerInk = juce::Colour(pal::kSilkWhite);
+    t.labelInk = juce::Colour(pal::kSilkMid);
+    t.valueInk = juce::Colour(pal::kSilkWhite);
+
+    t.btnOffTop = juce::Colour(0xFF394456);
+    t.btnOffBot = juce::Colour(0xFF232B38);
+    t.btnOnTop = juce::Colour(0xFFE6704B);
+    t.btnOnBot = juce::Colour(0xFFB54829);
+    t.analogOnTop = juce::Colour(pal::kShiftBlueTop);
+    t.analogOnBot = juce::Colour(pal::kShiftBlueBot);
+    t.btnInkDark = juce::Colour(0xFF0E141D);
+    t.btnInkLight = juce::Colour(0xFFF3F6FA);
+
+    t.ledOff = juce::Colour(0xFF32181A);
+    t.ledOn = juce::Colour(pal::kLedRed);
+    t.ledCore = juce::Colour(0xFFFFE5DC);
+
+    t.slotBg = juce::Colour(0xFF1D2634);
+    t.trackFill = juce::Colour(pal::kCyanGlow);
+    t.capTop = juce::Colour(0xFF7B8798);
+    t.capBot = juce::Colour(0xFF303846);
+    t.capAccent = juce::Colour(0xFFF5F8FC);
+    return t;
+}
+
 } // namespace
 
 PulsePanel::PulsePanel(OpenAmPulseProcessor& proc)
-    : proc_(proc), editorExpanded_(proc.isEditorExpanded())
+    : proc_(proc), editorExpanded_(proc.isEditorExpanded()),
+      unisonStrip_(proc.apvts(), makePulseUnisonTheme())
 {
     setOpaque(true);
+    unisonStrip_.onParamContextMenu = [this](const juce::String& pid, juce::Component& anchor, const juce::MouseEvent&) {
+        proc_.midiCc().showMenu(pid, anchor);
+    };
+    unisonStrip_.onUndoCheckpoint = [this](const char* lbl) {
+        proc_.pushUndoSnapshot(lbl);
+    };
+    addAndMakeVisible(unisonStrip_);
     buildNextelTexture();
+    layoutUnisonStrip();
     refreshSnapshot();
     startTimerHz(30);
 }
@@ -292,7 +338,20 @@ void PulsePanel::setEditorExpanded(bool expanded) {
         dragEditorSlot_ = -1;
     }
     hoverEditorSlot_ = -1;
+    layoutUnisonStrip();
     repaint();
+}
+
+void PulsePanel::layoutUnisonStrip() {
+    const auto ur = getUnisonRect();
+    unisonStrip_.setBounds(0, 0, juce::roundToInt(ur.getWidth()), juce::roundToInt(ur.getHeight()));
+    const float sx = float(std::max(1, getWidth())) / float(kLogicalW);
+    const float sy = float(std::max(1, getHeight())) / float(std::max(1, currentLogicalH()));
+    unisonStrip_.setTransform(juce::AffineTransform::translation(ur.getX(), ur.getY()).scaled(sx, sy));
+}
+
+void PulsePanel::resized() {
+    layoutUnisonStrip();
 }
 
 void PulsePanel::buildNextelTexture() {
@@ -362,6 +421,7 @@ void PulsePanel::refreshSnapshot() {
     snap_ = next;
     prevHadAudio_ = hasAudioNow;
     lastBundledSlot_ = bundledSlot;
+    unisonStrip_.syncFromProcessor();
     if (changed)
         repaint();
 }
@@ -557,7 +617,7 @@ void PulsePanel::drawChassisAndEars(juce::Graphics& g) const {
     g.setColour(juce::Colour(0x18FFFFFF));
     g.drawHorizontalLine(565, 44.0f, float(kLogicalW) - 44.0f);
 
-    // Left & right 2U rack ears (upper) + smooth beveled Waldorf side cheeks (lower)
+    // Left & right 2U rack ears (upper) + smooth beveled side cheeks (lower)
     auto drawSideRails = [&](float x, bool isLeft) {
         // Upper 2U rack ear
         const juce::Rectangle<float> ear(x, 46.0f, 44.0f, 437.0f);
@@ -579,7 +639,7 @@ void PulsePanel::drawChassisAndEars(juce::Graphics& g) const {
             g.drawRoundedRectangle(slot.reduced(1.0f), 5.5f, 1.0f);
         }
 
-        // Lower beveled Waldorf keyboard end cheek (smooth industrial gunmetal-slate)
+        // Lower beveled keyboard end cheek (smooth industrial gunmetal-slate)
         const juce::Rectangle<float> cheek(x, 486.0f, 44.0f, float(kCompactH) - 486.0f);
         juce::ColourGradient cheekGrad(juce::Colour(isLeft ? 0xFF232C3B : 0xFF141B25), x, 486.0f,
                                        juce::Colour(isLeft ? 0xFF141B25 : 0xFF232C3B), x + 44.0f, 486.0f, false);
@@ -833,10 +893,10 @@ void PulsePanel::drawStereoMeters(juce::Graphics& g, juce::Rectangle<float> r) c
     }
 }
 
-// --- Iconic 1995 Waldorf Pulse Coral Double-Ellipse MOD SOURCES / DESTINATIONS Chart ---
+// --- Iconic 1995 Pulse Coral Double-Ellipse MOD SOURCES / DESTINATIONS Chart ---
 
 void PulsePanel::drawModChartOval(juce::Graphics& g) const {
-    // Proportions matched tightly to the 1995 Waldorf Pulse faceplate oval (sleek top arch, generous wings)
+    // Proportions matched tightly to the 1995 Pulse faceplate oval (sleek top arch, generous wings)
     const float cx = 328.0f;
     const float cy = 198.0f;
     const float outerRx = 274.0f;
@@ -1031,7 +1091,7 @@ void PulsePanel::draw7SegDisplay(juce::Graphics& g) const {
     g.drawText("MIDI", 226, 204, 36, 12, juce::Justification::centred, false);
 }
 
-// --- Authentic Vector Pulse / Pulse+ Spike Logo & Waldorf Wave Badge ---
+// --- Authentic Vector Pulse / Pulse+ Spike Logo & OPENAM Brand Badge ---
 
 void PulsePanel::drawPulseLogo(juce::Graphics& g) const {
     // Iconic coral-orange vertical pulse-spike waveform rising through stylized "Pulse" / "Pulse+"
@@ -1078,32 +1138,19 @@ void PulsePanel::drawPulseLogo(juce::Graphics& g) const {
     g.drawText("S Y N T H E S I Z E R", 92, 439, 134, 14, juce::Justification::centredLeft, false);
 }
 
-void PulsePanel::drawWaldorfLogo(juce::Graphics& g) const {
-    // Classic Waldorf striped circular wave-disc emblem + clean lowercase serif wordmark
-    const float cx = 447.0f;
-    const float cy = 434.0f;
-    const float r = 14.5f;
-
-    g.setColour(juce::Colour(0xDDE4EAF2));
-    g.drawEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f, 1.3f);
-
-    {
-        juce::Graphics::ScopedSaveState state(g);
-        juce::Path clip;
-        clip.addEllipse(cx - r + 1.0f, cy - r + 1.0f, (r - 1.0f) * 2.0f, (r - 1.0f) * 2.0f);
-        g.reduceClipRegion(clip);
-        for (int i = -3; i <= 3; ++i) {
-            const float yOff = cy + float(i) * 4.0f;
-            juce::Path w;
-            w.startNewSubPath(cx - r - 2.0f, yOff + 4.5f);
-            w.cubicTo(cx - 4.0f, yOff + 5.5f, cx + 2.0f, yOff - 5.5f, cx + r + 2.0f, yOff - 3.5f);
-            g.strokePath(w, juce::PathStrokeType(1.1f));
-        }
-    }
-
+void PulsePanel::drawBrandLogo(juce::Graphics& g) const {
+    const juce::Rectangle<float> r(401.0f, 444.0f, 202.0f, 22.0f);
+    const juce::Font f(juce::FontOptions(14.0f, juce::Font::bold));
+    g.setFont(f);
+    const juce::String sOpen("OPEN");
+    const juce::String sAm("AM");
+    const float wOpen = juce::GlyphArrangement::getStringWidth(f, sOpen);
+    const float wAm = juce::GlyphArrangement::getStringWidth(f, sAm);
+    const float sx = r.getCentreX() - (wOpen + wAm) * 0.5f;
     g.setColour(juce::Colour(0xFFE6ECF4));
-    g.setFont(juce::FontOptions(juce::Font::getDefaultSerifFontName(), 28.0f, juce::Font::plain));
-    g.drawText("waldorf", 468, 417, 130, 32, juce::Justification::centredLeft, false);
+    g.drawText(sOpen, sx, r.getY(), wOpen + 2.0f, r.getHeight(), juce::Justification::centredLeft, false);
+    g.setColour(juce::Colour(pal::kCoral));
+    g.drawText(sAm, sx + wOpen, r.getY(), wAm + 2.0f, r.getHeight(), juce::Justification::centredLeft, false);
 }
 
 // --- Iconic Sculpted Hardware Buttons (Round Store/Compare, Tall Mode Capsule, Cyan Shift) ---
@@ -1245,7 +1292,7 @@ void PulsePanel::drawHardwareButtons(juce::Graphics& g) const {
     }
 }
 
-// --- Authentic 1995 Waldorf 6-Row Parameter Matrix + Vertical Row LEDs ---
+// --- Authentic 1995 6-Row Parameter Matrix + Vertical Row LEDs ---
 
 void PulsePanel::drawParameterMatrix(juce::Graphics& g) const {
     const int activeRow = std::clamp<int>(snap_.hw.activeRow, 0, 5);
@@ -1409,9 +1456,9 @@ void PulsePanel::drawParameterMatrix(juce::Graphics& g) const {
     drawSpanCells(5, 4, 2, x0 + colW * 4.0f + 2.0f,  colW * 2.0f - 46.0f);
 }
 
-// --- Iconic Waldorf Knobs (1 Signal-Red + 5 Matte Slate-Grey) ---
+// --- Iconic Pulse Knobs (1 Signal-Red + 5 Matte Slate-Grey) ---
 
-void PulsePanel::drawWaldorfKnob(juce::Graphics& g, juce::Rectangle<float> r, float liveNorm01,
+void PulsePanel::drawPulseKnob(juce::Graphics& g, juce::Rectangle<float> r, float liveNorm01,
                                  const juce::String& shortLabel, const juce::String& valueStr,
                                  bool isRedKnob, bool bipolar, bool hovered, bool dragging,
                                  bool page2Accent) const {
@@ -1434,7 +1481,7 @@ void PulsePanel::drawWaldorfKnob(juce::Graphics& g, juce::Rectangle<float> r, fl
         g.fillEllipse(cx + std::sin(a) * rad - dotR, cy - std::cos(a) * rad - dotR, dotR * 2.0f, dotR * 2.0f);
     }
 
-    // Authentic Waldorf white min/max reference dots beneath the knob skirt
+    // Authentic white min/max reference dots beneath the knob skirt
     for (float ea : { startA, endA }) {
         const float dr = skirtR + 7.5f;
         const float dx = cx + std::sin(ea) * dr;
@@ -1467,7 +1514,7 @@ void PulsePanel::drawWaldorfKnob(juce::Graphics& g, juce::Rectangle<float> r, fl
     g.setColour(juce::Colour(0x9003060A));
     g.fillEllipse(cx - skirtR + 3.0f, cy - skirtR + 7.0f, skirtR * 2.0f, skirtR * 2.0f);
 
-    // 4. Tapered cylindrical Waldorf knob body (Signal Red for Knob 1, Matte Slate Grey for Knobs 2-6)
+    // 4. Tapered cylindrical knob body (Signal Red for Knob 1, Matte Slate Grey for Knobs 2-6)
     const juce::Colour skirtTop = isRedKnob ? juce::Colour(0xFFD8281D) : juce::Colour(0xFF495464);
     const juce::Colour skirtBot = isRedKnob ? juce::Colour(0xFF6B0D0A) : juce::Colour(0xFF1A202B);
     juce::ColourGradient skirtGrad(skirtTop, cx - skirtR * 0.65f, cy - skirtR * 0.75f,
@@ -1495,7 +1542,7 @@ void PulsePanel::drawWaldorfKnob(juce::Graphics& g, juce::Rectangle<float> r, fl
     g.setGradientFill(capRim);
     g.drawEllipse(cx - capR + 0.6f, cy - capR + 0.6f, (capR - 0.6f) * 2.0f, (capR - 0.6f) * 2.0f, 1.0f);
 
-    // 6. Crisp Waldorf white top indicator notch
+    // 6. Crisp white top indicator notch
     const float ix0 = cx + std::sin(curA) * 5.0f;
     const float iy0 = cy - std::cos(curA) * 5.0f;
     const float ix1 = cx + std::sin(curA) * (capR - 1.5f);
@@ -1533,12 +1580,12 @@ void PulsePanel::drawKnobsStrip(juce::Graphics& g) const {
         if (dragPotIdx_ == col && snap_.hw.romLoaded) {
             norm01 = float(snap_.pots[size_t(col)]) / 255.0f;
         }
-        drawWaldorfKnob(g, getPotRect(col), norm01, info.label, info.valueStr,
+        drawPulseKnob(g, getPotRect(col), norm01, info.label, info.valueStr,
                         col == 0, info.bipolar, hoverPot_ == col, dragPotIdx_ == col, page2);
     }
 }
 
-// --- Recessed Smoked-Glass Analog Voice & Moog Ladder Telemetry Strip ---
+// --- Recessed Smoked-Glass Analog Voice & 24 dB Transistor Ladder Telemetry Strip ---
 
 void PulsePanel::drawTelemetryStrip(juce::Graphics& g) const {
     const auto r = getTelemetryRect();
@@ -1621,7 +1668,7 @@ void PulsePanel::drawTelemetryStrip(juce::Graphics& g) const {
         g.drawText("ANALOG OUTPUT", scopeTag, juce::Justification::centred, false);
     }
 
-    // 2. 24 dB/oct Moog Ladder Filter Magnitude Response Curve (Luminous Waldorf Cyan)
+    // 2. 24 dB/oct Transistor Ladder Filter Magnitude Response Curve (Luminous Cyan)
     {
         g.setColour(juce::Colour(0x12A0C4E8));
         g.drawHorizontalLine(int(filtR.getCentreY()), filtR.getX(), filtR.getRight());
@@ -1799,7 +1846,7 @@ void PulsePanel::drawWheelBay(juce::Graphics& g) const {
     const float bayW = 192.0f;
     const float bayCx = bayX + bayW * 0.5f;
 
-    // Iconic Waldorf Pulse coral-orange crescent ellipse accent arcs echoing the front panel oval
+    // Iconic Pulse coral-orange crescent ellipse accent arcs echoing the front panel oval
     auto drawCrescentArc = [&](float yBase, float curveDir) {
         juce::Path arc;
         arc.startNewSubPath(bayX + 6.0f, yBase);
@@ -1812,7 +1859,7 @@ void PulsePanel::drawWheelBay(juce::Graphics& g) const {
     drawCrescentArc(597.0f, -1.0f);
     drawCrescentArc(791.0f,  1.0f);
 
-    // Signature tapered Waldorf coral/silver intensity wedges flanking Pitch & Mod wheels
+    // Signature tapered coral/silver intensity wedges flanking Pitch & Mod wheels
     const auto pRect = getPitchWheelRect();
     const auto mRect = getModWheelRect();
     {
@@ -1886,7 +1933,7 @@ void PulsePanel::drawModWheel(juce::Graphics& g, juce::Rectangle<float> r, float
         g.drawLine(well.getRight() + 1.5f, well.getCentreY(), r.getRight() - 2.0f, well.getCentreY(), 1.5f);
     }
 
-    // Illuminated Waldorf thumb indicator bar (Signal Red on Pitch, Cyan Blue on Mod)
+    // Illuminated thumb indicator bar (Signal Red on Pitch, Cyan Blue on Mod)
     const float yThumb = well.getBottom() - 9.0f - std::clamp(norm01, 0.0f, 1.0f) * (well.getHeight() - 18.0f);
     const juce::Rectangle<float> notch(well.getX() + 2.0f, yThumb - 4.5f, well.getWidth() - 4.0f, 9.0f);
     g.setColour(barCol.withAlpha(0.45f));
@@ -2009,7 +2056,7 @@ void PulsePanel::rebuildStaticBackdropIfNeeded(float scale) {
     drawChassisAndEars(bg);
     drawModChartOval(bg);
     drawPulseLogo(bg);
-    drawWaldorfLogo(bg);
+    drawBrandLogo(bg);
 }
 
 void PulsePanel::paint(juce::Graphics& g) {
@@ -2234,7 +2281,7 @@ void PulsePanel::showPatchBrowserMenu() {
     menu.addSubMenu("Factory ROM (P41 - P70)", romSub1);
     menu.addSubMenu("Factory ROM (P71 - P99)", romSub2);
     menu.addSeparator();
-    menu.addItem(100, "Prn - Waldorf Random Patch Generator", true, bundledSlot < 0 && snap_.hw.program == 99);
+    menu.addItem(100, "Prn - Pulse Random Patch Generator", true, bundledSlot < 0 && snap_.hw.program == 99);
 
     ++openMenuCount_;
     juce::Component::SafePointer<PulsePanel> safeThis(this);
@@ -2255,7 +2302,7 @@ void PulsePanel::showPatchBrowserMenu() {
 void PulsePanel::openRomChooser() {
     if (isDestroying_) return;
     fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Select Waldorf Pulse / Pulse+ 32 KB EPROM (.bin)", juce::File(), "*.bin;*.rom");
+        "Select Pulse / Pulse+ 32 KB EPROM (.bin)", juce::File(), "*.bin;*.rom");
     juce::Component::SafePointer<PulsePanel> safeThis(this);
     fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [safeThis](const juce::FileChooser& fc) {
@@ -2268,7 +2315,7 @@ void PulsePanel::openRomChooser() {
 void PulsePanel::openSysexLoadChooser() {
     if (isDestroying_) return;
     fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Load Waldorf Pulse SysEx (.syx)", juce::File(), "*.syx");
+        "Load Pulse SysEx (.syx)", juce::File(), "*.syx");
     juce::Component::SafePointer<PulsePanel> safeThis(this);
     fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [safeThis](const juce::FileChooser& fc) {
@@ -2281,7 +2328,7 @@ void PulsePanel::openSysexLoadChooser() {
 void PulsePanel::openSysexSaveChooser() {
     if (isDestroying_) return;
     fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Save Waldorf Pulse SysEx Dump (.syx)", juce::File("pulse_patch.syx"), "*.syx");
+        "Save Pulse SysEx Dump (.syx)", juce::File("pulse_patch.syx"), "*.syx");
     juce::Component::SafePointer<PulsePanel> safeThis(this);
     fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
                               [safeThis](const juce::FileChooser& fc) {

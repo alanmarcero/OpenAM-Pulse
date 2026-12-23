@@ -88,7 +88,7 @@ cat > "$work/resources/welcome.html" <<EOF
 <body style="font-family: -apple-system, Helvetica, sans-serif; font-size: 13px;">
 <h2>$product $version</h2>
 <p>This installs $product by Alan Marcero. Under <b>Customize</b> you can choose which formats to install.</p>
-<p>Includes 40 pre-bundled Alan M Bank A Waldorf Pulse programs, plus BYOR hardware ROM loading.</p>
+<p>Includes 40 pre-bundled Alan M Bank A Pulse programs, plus BYOR hardware ROM loading.</p>
 <p>An older version is replaced cleanly. Your own patches and settings are kept.</p>
 </body></html>
 EOF

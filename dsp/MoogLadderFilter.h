@@ -7,8 +7,8 @@
 
 namespace pulse {
 
-// Circuit-level 24 dB/octave Discrete Moog-Source-Style Transistor Ladder Filter
-// (Waldorf Pulse analog filter core: dual CA3046 transistor arrays + matched 2N2484 differential pairs).
+// Circuit-level 24 dB/octave Discrete Transistor Ladder Filter
+// (Pulse analog filter core: dual CA3046 transistor arrays + matched 2N2484 differential pairs).
 //
 // Features:
 //  - Zero-Delay Feedback (TPT / Trapezoidal) 4-pole nonlinear transistor ladder
@@ -44,7 +44,7 @@ public:
     }
 
     // Map live Master 12-bit Cutoff DAC ($4008, 0..4095) to Hz.
-    // Calibrated directly against Waldorf Pulse firmware's Keytrack (1V/oct) & Cutoff scaling:
+    // Calibrated directly against Pulse firmware's Keytrack (1V/oct) & Cutoff scaling:
     //   Cutoff 0..127 -> DAC 0..4064 (~10.5 octaves span: ~16 Hz .. ~22 kHz).
     //   At Keytrack = +32 (100% = 1V/oct), 12 semitones = 384 DAC counts (32 counts/semitone)!
     //   Let's verify: 4096 / 384 = 10.667 octaves -> 16.35 Hz (C0) * 2^(dac / 384.0) = 26.6 kHz at 4095!
@@ -58,7 +58,7 @@ public:
 
     // Map live Master 12-bit Resonance DAC ($4009, 0..4095) to ladder feedback gain k (0..~4.75).
     // Below ~3450 (Res ~107): crisp resonant peak with zero false self-oscillation.
-    // Above ~3680 (Res ~115..127): pure, pitch-stable Moog ladder self-oscillation!
+    // Above ~3680 (Res ~115..127): pure, pitch-stable 4-pole ladder self-oscillation!
     static double resonanceDacToK(double dac12) {
         double r = std::clamp(dac12 / 4095.0, 0.0, 1.0);
         // Smooth exponential taper matching OTA resonance control current in Pulse schematic

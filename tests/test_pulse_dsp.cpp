@@ -45,7 +45,7 @@ static double measureSineGainDb(double sr, double fc, double testHz) {
 }
 
 static void testLadderSlopeAndResponse() {
-    std::printf("=== Moog 24 dB/oct Ladder Filter Frequency Response ===\n");
+    std::printf("=== 24 dB/oct Transistor Ladder Filter Frequency Response ===\n");
     double gPass = measureSineGainDb(48000.0, 1000.0, 100.0);
     double gCut  = measureSineGainDb(48000.0, 1000.0, 1000.0);
     double g2x   = measureSineGainDb(48000.0, 1000.0, 2000.0);
@@ -62,7 +62,7 @@ static void testLadderSlopeAndResponse() {
 }
 
 static void testSelfOscillationAndTracking() {
-    std::printf("=== Moog Ladder Self-Oscillation & 1V/oct Tracking (44.1 / 48 / 96 kHz) ===\n");
+    std::printf("=== 24 dB/oct Transistor Ladder Self-Oscillation & 1V/oct Tracking (44.1 / 48 / 96 kHz) ===\n");
     const double srs[3] = { 44100.0, 48000.0, 96000.0 };
     const double notesHz[4] = { 130.8128, 261.6256, 523.2511, 1046.5023 }; // C3..C6
 
@@ -143,7 +143,7 @@ static void testSelfOscillationAndTracking() {
         maxDiff = std::max(maxDiff, std::abs(yc - ys));
     }
     std::printf("  2x->4x crossing 4199->4201 Hz (k=3.4) max |yCross-yStay| over 16 smp = %.4f\n", maxDiff);
-    CHECK(maxDiff < 0.025, "Moog ladder 2x->4x transition at 4200 Hz stays tightly continuous vs 2x");
+    CHECK(maxDiff < 0.025, "24 dB ladder 2x->4x transition at 4200 Hz stays tightly continuous vs 2x");
 
     // Extreme overdrive & negative resonance guard
     MoogLadderFilter fExt;
@@ -153,7 +153,7 @@ static void testSelfOscillationAndTracking() {
         double y = fExt.process((i & 1) ? 100.0 : -100.0, 18000.0, (i < 100) ? -2.0 : 5.0);
         if (!std::isfinite(y) || std::abs(y) > 20.0) extOk = false;
     }
-    CHECK(extOk, "Moog ladder stays finite and bounded under extreme overdrive and negative k");
+    CHECK(extOk, "24 dB ladder stays finite and bounded under extreme overdrive and negative k");
 
     // fastTanh & fastTan accuracy regressions
     double maxTanhErr = 0.0;

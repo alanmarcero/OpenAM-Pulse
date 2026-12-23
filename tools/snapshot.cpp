@@ -1,7 +1,7 @@
 #include <algorithm>
 // Headless host verification + high-resolution PNG screenshot renderer for OpenAM-Pulse.
-// Boots the real Waldorf Pulse Dual-68HC11E1 firmware when ROMs are present in roms/, or falls
-// back to a realistic Moog-ladder preview snapshot for headless UI verification without proprietary ROMs.
+// Boots the real Pulse Dual-68HC11E1 firmware when ROMs are present in roms/, or falls
+// back to a realistic 24 dB ladder preview snapshot for headless UI verification without proprietary ROMs.
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "PulseParams.h"
@@ -18,8 +18,8 @@
 
 namespace {
 
-// Synthesizes a realistic analog-filtered waveform through the actual MoogLadderFilter DSP
-// when proprietary Waldorf EPROM dumps are not present on the build machine.
+// Synthesizes a realistic analog-filtered waveform through the actual 24 dB Ladder VCF DSP
+// when proprietary EPROM dumps are not present on the build machine.
 OpenAmPulseProcessor::UiSnapshot makePreviewSnapshot(bool pulsePlusShift) {
     OpenAmPulseProcessor::UiSnapshot s;
     pulseparams::initDefaultCcState(s.ccValues);
@@ -166,7 +166,7 @@ OpenAmPulseProcessor::UiSnapshot makePreviewSnapshot(bool pulsePlusShift) {
     s.peakR = pulsePlusShift ? 0.62f : 0.48f;
     s.heldNotes[pulsePlusShift ? 52 : 57] = true; // E3 / A3
 
-    // Drive real 24 dB/oct MoogLadderFilter to produce an authentic resonant scope trace
+    // Drive real 24 dB/oct Ladder VCF to produce an authentic resonant scope trace
     pulse::MoogLadderFilter ladder;
     ladder.setSampleRate(48000.0);
     ladder.reset();
@@ -214,12 +214,12 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
     // 1. Default expanded state, logical dimensions, and Alan M Bank A startup patch
     check(ed->panel().isEditorExpanded(), "Full Editor Deck defaults to expanded");
     check(ed->panel().currentLogicalH() == pulseui::PulsePanel::kExpandedH, "Expanded height is 1260");
-    check(proc.getActivePatchDisplayName() == "P01 - BA AlwaysMoog", "Startup active patch is P01 - BA AlwaysMoog");
+    check(proc.getActivePatchDisplayName() == "P01 - BA AlwaysMono", "Startup active patch is P01 - BA AlwaysMono");
     check(proc.activePatchUri() == "alan_m_bank_a::01", "Startup activePatchUri is alan_m_bank_a::01");
     check(proc.activeBundledSlot() == 0, "Startup activeBundledSlot is 0");
     check(!proc.isPatchDirty(), "Startup patch is not marked dirty");
     check(proc.getNumPrograms() == 100, "getNumPrograms remains 100");
-    check(proc.getProgramName(0) == "P01 - BA AlwaysMoog"
+    check(proc.getProgramName(0) == "P01 - BA AlwaysMono"
           && proc.getProgramName(39) == "P40 - PLK Wrath"
           && proc.getProgramName(40) == "P41 - ANALOG BASS"
           && proc.getProgramName(99) == "Prn - Random Generator"
@@ -235,22 +235,22 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
             }
         };
         findPatchBtn(*ed);
-        check(toolbarPatchText == "P01 - BA AlwaysMoog  v",
-              "SuiteToolbar displays P01 - BA AlwaysMoog immediately on editor construction");
+        check(toolbarPatchText == "P01 - BA AlwaysMono  v",
+              "SuiteToolbar displays P01 - BA AlwaysMono immediately on editor construction");
     }
     if (proc.getUiSnapshot().hw.romLoaded) {
         check(proc.getUiSnapshot().hw.program == 0, "Startup ROM program is slot 0");
         check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 4,
-              "Startup ROM snapshot reflects BA AlwaysMoog cutoff");
+              "Startup ROM snapshot reflects BA AlwaysMono cutoff");
         if (auto* cutRaw = proc.apvts().getRawParameterValue("cutoff"))
-            check(int(std::lround(cutRaw->load())) == 4, "Startup APVTS cutoff anchored at BA AlwaysMoog");
+            check(int(std::lround(cutRaw->load())) == 4, "Startup APVTS cutoff anchored at BA AlwaysMono");
     }
 
     // 2. Verify all 72 controls exist, are unique, stay strictly inside Full Editor Deck, and never overlap
     const auto& slots = ed->panel().editorDeck().controlSlots();
     const auto& cards = ed->panel().editorDeck().cardBoxes();
     check(slots.size() == pulseparams::kParamCount, "All 72 parameter controls exist in PulseEditorDeck");
-    check(cards.size() == 17, "All 17 Waldorf module cards exist in PulseEditorDeck");
+    check(cards.size() == 17, "All 17 Pulse module cards exist in PulseEditorDeck");
 
     std::set<int> seenIds;
     for (size_t i = 0; i < slots.size(); ++i) {
@@ -1058,7 +1058,7 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         const auto* alanRec = navProc.patchManager().findByUri("alan_m_bank_a::01");
         const auto* userRec = navProc.patchManager().findByUri("hw_user_ram::01");
         const auto* factRec = navProc.patchManager().findByUri("factory_rom::41");
-        check(alanRec != nullptr && alanRec->name == "BA AlwaysMoog", "PatchBankManager exposes alan_m_bank_a::01");
+        check(alanRec != nullptr && alanRec->name == "BA AlwaysMono", "PatchBankManager exposes alan_m_bank_a::01");
         check(userRec != nullptr && userRec->name == "P01 - USER RAM", "hw_user_ram::01 keeps USER RAM label");
         check(factRec != nullptr && factRec->name == "P41 - ANALOG BASS", "factory_rom::41 remains accessible");
 
@@ -1066,7 +1066,7 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         check(navProc.activeBundledSlot() == 39 && navProc.getActivePatchDisplayName() == "P40 - PLK Wrath",
               "stepPatch(-1) wraps from slot 0 to 39");
         navProc.stepPatch(1);
-        check(navProc.activeBundledSlot() == 0 && navProc.getActivePatchDisplayName() == "P01 - BA AlwaysMoog",
+        check(navProc.activeBundledSlot() == 0 && navProc.getActivePatchDisplayName() == "P01 - BA AlwaysMono",
               "stepPatch(+1) wraps from slot 39 to 0");
         navProc.stepPatch(1);
         pumpProc(navProc, 24);
@@ -1092,7 +1092,7 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
               "Loading hw_user_ram::01 stays in User RAM (not Alan M Bank A)");
 
         navProc.setCurrentProgram(0);
-        check(navProc.activeBundledSlot() == 0 && navProc.getActivePatchDisplayName() == "P01 - BA AlwaysMoog",
+        check(navProc.activeBundledSlot() == 0 && navProc.getActivePatchDisplayName() == "P01 - BA AlwaysMono",
               "setCurrentProgram(0) loads Alan M Bank A slot 0");
         juce::MidiBuffer pcMidi;
         pcMidi.addEvent(juce::MidiMessage::programChange(1, 41), 0);
@@ -1235,6 +1235,45 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
             }
         } else {
             std::printf("Stuck-note checks skipped: no ROM in roms/\n");
+        }
+    }
+
+    // 10. Analog Unison APVTS defaults, legacy state recall, and finite stereo DSP
+    {
+        auto uProc = std::make_unique<OpenAmPulseProcessor>();
+        uProc->prepareToPlay(48000.0, 256);
+        check(uProc->apvts().getRawParameterValue(suite::kParamUnisonOn)->load() < 0.5f
+              && juce::roundToInt(uProc->apvts().getRawParameterValue(suite::kParamUnisonModel)->load()) == 1
+              && juce::roundToInt(uProc->apvts().getRawParameterValue(suite::kParamUnisonVoices)->load()) == 4,
+              "Analog Unison: default state is Off, Analog 60%, 4 voices");
+
+        if (auto* p = uProc->apvts().getParameter(suite::kParamUnisonOn)) p->setValueNotifyingHost(1.0f);
+        if (auto* p = uProc->apvts().getParameter(suite::kParamUnisonVoices)) p->setValueNotifyingHost(p->convertTo0to1(8.0f));
+        juce::AudioBuffer<float> uBuf(2, 256);
+        juce::MidiBuffer uMidi;
+        uMidi.addEvent(juce::MidiMessage::noteOn(1, 48, uint8_t(108)), 0);
+        uProc->processBlock(uBuf, uMidi);
+        bool uFinite = true;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 256; ++i)
+                if (!std::isfinite(uBuf.getSample(c, i))) uFinite = false;
+        check(uFinite, "Analog Unison: 8-voice processing produces finite stereo audio");
+
+        juce::MemoryBlock legacyBlob;
+        uProc->getStateInformation(legacyBlob);
+        if (auto lXml = juce::AudioProcessor::getXmlFromBinary(legacyBlob.getData(), int(legacyBlob.getSize()))) {
+            if (auto* pXml = lXml->getChildByName(uProc->apvts().state.getType())) {
+                for (int i = pXml->getNumChildElements() - 1; i >= 0; --i) {
+                    if (pXml->getChildElement(i)->getStringAttribute("id").startsWith("openam_unison_"))
+                        pXml->removeChildElement(pXml->getChildElement(i), true);
+                }
+            }
+            juce::MemoryBlock stripped;
+            juce::AudioProcessor::copyXmlToBinary(*lXml, stripped);
+            uProc->setStateInformation(stripped.getData(), int(stripped.getSize()));
+            check(uProc->apvts().getRawParameterValue(suite::kParamUnisonOn)->load() < 0.5f
+                  && juce::roundToInt(uProc->apvts().getRawParameterValue(suite::kParamUnisonModel)->load()) == 1,
+                  "Analog Unison: legacy state without openam_unison_* recalls cleanly as Off / Analog 60%");
         }
     }
 

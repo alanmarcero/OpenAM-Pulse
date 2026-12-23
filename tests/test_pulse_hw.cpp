@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -305,8 +306,15 @@ static void testRomFullAudioAndFeatures(const std::string& romPath, const char* 
 }
 
 int main() {
-    testRomFullAudioAndFeatures("roms/Waldorf Pulse v201.bin", "Waldorf Pulse v2.01", true);
-    testRomFullAudioAndFeatures("roms/Waldorf Pulse Plus v201.bin", "Waldorf Pulse+ v2.01", true);
+    auto resolveRom = [](std::initializer_list<const char*> candidates) -> const char* {
+        for (const char* p : candidates) {
+            std::ifstream f(p, std::ios::binary);
+            if (f.good()) return p;
+        }
+        return *candidates.begin();
+    };
+    testRomFullAudioAndFeatures(resolveRom({ "roms/pulse_v201.bin", "roms/pulse.bin", "roms/Waldorf Pulse v201.bin" }), "Pulse v2.01", true);
+    testRomFullAudioAndFeatures(resolveRom({ "roms/pulse_plus_v201.bin", "roms/pulse_plus.bin", "roms/Waldorf Pulse Plus v201.bin" }), "Pulse+ v2.01", true);
     if (gFails == 0) {
         std::printf("\nALL END-TO-END DUAL-68HC11E1 + ANALOG AUDIO HARDWARE TESTS PASSED!\n");
         return 0;

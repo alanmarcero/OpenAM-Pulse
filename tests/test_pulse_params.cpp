@@ -26,7 +26,7 @@ static int gFails = 0;
 
 static void testSpecCatalogIntegrity() {
     const auto& specs = allParams();
-    CHECK(specs.size() == 72, "All 72 Waldorf Pulse / Pulse+ parameters registered");
+    CHECK(specs.size() == 72, "All 72 Pulse / Pulse+ parameters registered");
 
     std::set<std::string> seenIds;
     std::set<uint8_t> seenCcs;
@@ -334,7 +334,7 @@ static void testBundledPresetBank() {
             CHECK(frame[0] == 0xF0u && frame[1] == 0x3Eu && frame[2] == 0x0Bu && frame[3] == 0x7Fu
                   && frame[4] == 0x00u && frame[5] == static_cast<uint8_t>(slot)
                   && frame[74] == 0x00u && frame[76] == 0xF7u,
-                  "Bundled frame has valid Waldorf Pulse SNDP framing and slot");
+                  "Bundled frame has valid Pulse SNDP framing and slot");
             const bool all7Bit = std::all_of(frame + 1, frame + 76, [](uint8_t b) { return b < 0x80u; });
             CHECK(all7Bit, "Bundled frame interior bytes are strictly 7-bit");
             uint32_t sum = 0;
@@ -377,7 +377,7 @@ static void testBundledPresetBank() {
         CHECK(validAscii, "Bundled patch name is non-empty printable ASCII");
     }
     if (names.size() == kSlotCount) {
-        CHECK(names.front() == "BA AlwaysMoog", "First bundled patch name matches P01");
+        CHECK(names.front() == "BA AlwaysMono", "First bundled patch name matches P01");
         CHECK(names.back() == "PLK Wrath", "Last bundled patch name matches P40");
     }
 }
