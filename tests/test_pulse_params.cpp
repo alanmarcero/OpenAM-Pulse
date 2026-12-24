@@ -137,6 +137,13 @@ static void testGlobalAndProgramSysexRoundTrips() {
           && gOut.midiChannel == 21 && gOut.deviceId == 12,
           "Global dump fields round-trip verbatim");
 
+    // A blank-NVRAM boot reports tune byte 115. The firmware plays it as 64 (440 Hz).
+    uint8_t blankBoot[12]{};
+    buildGlobalDumpSysex(blankBoot, gIn);
+    blankBoot[6] = 115;
+    blankBoot[10] = 0x7F;
+    CHECK(parseGlobalDumpSysex(blankBoot, 12, gOut) && gOut.masterTune == 64, "An out-of-range tune byte reads as 440 Hz");
+
     // Broadcast checksum 0x7F is accepted; corrupted checksum is rejected
     buf[10] = 0x7F;
     CHECK(parseGlobalDumpSysex(buf, 12, gOut), "Accept broadcast checksum 0x7F");

@@ -587,7 +587,8 @@ inline bool parseGlobalDumpSysex(const uint8_t* data, size_t len, GlobalState& o
         return false;
     }
     out.startupProgram = static_cast<uint8_t>(std::clamp<int>(data[5], 0, 99));
-    out.masterTune     = static_cast<uint8_t>(std::clamp<int>(data[6], 54, 74));
+    // The firmware plays 440 Hz (64) for a stored tune byte outside 54..74.
+    out.masterTune     = static_cast<uint8_t>((data[6] >= 54 && data[6] <= 74) ? data[6] : 64);
     out.controlX       = static_cast<uint8_t>(data[7] & 0x7F);
     out.midiChannel    = static_cast<uint8_t>(std::clamp<int>(data[8], 0, 33));
     out.deviceId       = static_cast<uint8_t>(std::clamp<int>(data[9], 0, 126));
