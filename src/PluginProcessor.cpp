@@ -421,6 +421,10 @@ void OpenAmPulseProcessor::releaseResources() {
 
 void OpenAmPulseProcessor::reset() {
     std::lock_guard<std::mutex> lock(hwMutex_);
+    releaseHeldNotesLocked();
+}
+
+void OpenAmPulseProcessor::releaseHeldNotesLocked() {
     const uint8_t ch = pulseparams::activeChannelZeroBased(globals_.midiChannel);
     for (int n = 0; n < 128; ++n) {
         if (heldNotes_[static_cast<size_t>(n)]) {
@@ -978,8 +982,10 @@ void OpenAmPulseProcessor::emitMidiClockIfNeededLocked(int numSamples, double bp
 
 void OpenAmPulseProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
     // The host drops MIDI while bypassed, so a note-off sent then would be lost.
-    if (!bypassReleased_) {
-        reset();
+    // A lock miss tries again in the next bypassed block.
+    std::unique_lock<std::mutex> lock(hwMutex_, std::defer_lock);
+    if (!bypassReleased_ && lock.try_lock()) {
+        releaseHeldNotesLocked();
         deferredMidi_.clear();
         bypassReleased_ = true;
     }
