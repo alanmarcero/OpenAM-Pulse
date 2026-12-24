@@ -238,6 +238,38 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         check(toolbarPatchText == "P01 - BA AlwaysMono  v",
               "SuiteToolbar displays P01 - BA AlwaysMono immediately on editor construction");
     }
+    {
+        suite::SuiteToolbar* toolbar = nullptr;
+        std::function<void(juce::Component&)> findToolbar = [&](juce::Component& c) {
+            for (auto* child : c.getChildren()) {
+                if (auto* t = dynamic_cast<suite::SuiteToolbar*>(child)) toolbar = t;
+                findToolbar(*child);
+            }
+        };
+        findToolbar(*ed);
+        const juce::StringArray limLabels{ "LIM:-", "SOFT", "BRKW", "LOOK" };
+        juce::TextButton* limBtn = nullptr;
+        for (auto* child : toolbar->getChildren())
+            if (auto* btn = dynamic_cast<juce::TextButton*>(child); btn != nullptr && limLabels.contains(btn->getButtonText()))
+                limBtn = btn;
+        juce::Colour clickColour[4], hostColour[4];
+        // Four clicks return LIM to its start mode.
+        for (int i = 0; i < 4; ++i) {
+            limBtn->onClick();
+            clickColour[limLabels.indexOf(limBtn->getButtonText())] = limBtn->findColour(juce::TextButton::buttonColourId);
+        }
+        const auto ext = proc.getExtendedSettings();
+        for (int mode = 0; mode < 4; ++mode) {
+            toolbar->setMasterState(ext.rt.masterVolumeDb, mode, ext.rt.lockMasterSection);
+            hostColour[mode] = limBtn->findColour(juce::TextButton::buttonColourId);
+        }
+        toolbar->setMasterState(ext.rt.masterVolumeDb, ext.rt.limiterMode, ext.rt.lockMasterSection);
+        std::printf("LIM colour off/on: click %08x/%08x, host %08x/%08x\n", (unsigned) clickColour[0].getARGB(),
+                    (unsigned) clickColour[1].getARGB(), (unsigned) hostColour[0].getARGB(), (unsigned) hostColour[1].getARGB());
+        check(clickColour[0] != clickColour[1] && clickColour[1] == clickColour[3]
+                  && hostColour[0] != hostColour[1] && hostColour[1] == hostColour[3],
+              "LIM lights only while a limiter mode is on");
+    }
     if (proc.getUiSnapshot().hw.romLoaded) {
         check(proc.getUiSnapshot().hw.program == 0, "Startup ROM program is slot 0");
         check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 4,
