@@ -328,7 +328,8 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
         // Timeout silence detection if Slave disables timers (e.g. OSC 3 = OFF or Filter Calibration mode)
         for (int k = 0; k < 3; ++k) {
             osc_[k].silentCycles += masterRan;
-            if (osc_[k].silentCycles > 450000) { // > 150 ms without edge -> osc halted
+            // No edge for > 150 ms and > 2 periods -> osc halted (the lowest pitch has a 173 ms period)
+            if (osc_[k].silentCycles > std::max<uint64_t>(450000, 2 * osc_[k].periodCycles)) {
                 osc_[k].active = false;
             }
         }
