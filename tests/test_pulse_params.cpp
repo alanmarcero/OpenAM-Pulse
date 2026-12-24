@@ -96,6 +96,9 @@ static void testFormattingSemantics() {
     CHECK(formatValue(spec(ParamId::ArpClock), 15) == "1/32t", "ArpClock 15 -> 1/32t");
     CHECK(formatValue(spec(ParamId::ArpClock), 16) == "r1", "ArpClock 16 -> r1");
     CHECK(formatValue(spec(ParamId::ArpClock), 31) == "r16", "ArpClock 31 -> r16");
+    // Manual p.30: source 5 is LFO 2 times Envelope 1, as the v2.01 firmware computes it.
+    CHECK(formatValue(spec(ParamId::Mod1Source), 5) == "L2*E1", "ModSrc 5 -> L2*E1");
+    CHECK(formatOption(spec(ParamId::Mod1Source), 5) == "5: LFO 2 * Env 1", "ModSrc 5 option -> LFO 2 * Env 1");
     CHECK(formatValue(spec(ParamId::GlobalMasterTune), 54) == "430 Hz", "MasterTune 54 -> 430 Hz");
     CHECK(formatValue(spec(ParamId::GlobalMasterTune), 64) == "440 Hz", "MasterTune 64 -> 440 Hz");
     CHECK(formatValue(spec(ParamId::GlobalMasterTune), 74) == "450 Hz", "MasterTune 74 -> 450 Hz");

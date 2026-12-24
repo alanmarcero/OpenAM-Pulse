@@ -164,13 +164,13 @@ struct GlobalState {
 };
 
 inline constexpr const char* kModSourceShort[16] = {
-    "OFF", "LFO1", "L1*MW", "L1*AT", "LFO2", "L2*E2", "ENV1", "ENV2",
+    "OFF", "LFO1", "L1*MW", "L1*AT", "LFO2", "L2*E1", "ENV1", "ENV2",
     "VELO", "KEY", "PFOL", "BEND", "MODW", "AFTT", "BRTH", "CTLX"
 };
 
 inline constexpr const char* kModSourceLong[16] = {
     "0: Off", "1: LFO 1", "2: LFO 1 * ModWheel", "3: LFO 1 * Aftertouch",
-    "4: LFO 2", "5: LFO 2 * Env 2", "6: Envelope 1", "7: Envelope 2",
+    "4: LFO 2", "5: LFO 2 * Env 1", "6: Envelope 1", "7: Envelope 2",
     "8: Velocity", "9: Keytrack", "10: Pitch Follow", "11: Pitchbend",
     "12: Modwheel", "13: Aftertouch", "14: Breath Ctrl", "15: Control X"
 };
