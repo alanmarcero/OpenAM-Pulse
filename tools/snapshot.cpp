@@ -924,6 +924,18 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         std::printf("Alt-click gestures: deck Cutoff %d, master knob %d\n", cutBegins, masterBegins);
         check(cutBegins == 0 && masterBegins == 0, "Alt-click opens the menu instead of dragging a knob");
     }
+    {
+        suite::AnalogUnisonStrip* strip = nullptr;
+        for (auto* child : ed->panel().getChildren())
+            if (auto* s = dynamic_cast<suite::AnalogUnisonStrip*>(child)) strip = s;
+        juce::PopupMenu quick;
+        if (strip != nullptr) strip->buildAnalogModeMenu(quick);
+        int midiItem = 0;
+        for (juce::PopupMenu::MenuItemIterator it(quick); it.next();)
+            if (it.getItem().text == "Lock / MIDI CC...") midiItem = it.getItem().itemID;
+        if (midiItem != 0) strip->applyAnalogModeMenuResult(midiItem);
+        check(midiItem != 0 && juce::PopupMenu::dismissAllActiveMenus(), "ANALOG quick menu opens the Lock / MIDI CC menu");
+    }
 
     // 4. Round-trip EVERY SINGLE ONE of the 72 parameters through uiSetParam + processBlock + snapshot + APVTS
     for (size_t i = 0; i < pulseparams::kParamCount; ++i) {
