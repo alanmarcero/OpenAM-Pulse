@@ -270,6 +270,44 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
                   && hostColour[0] != hostColour[1] && hostColour[1] == hostColour[3],
               "LIM lights only while a limiter mode is on");
     }
+    {
+        juce::TextButton* setupBtn = nullptr;
+        juce::TabbedComponent* settingsTabs = nullptr;
+        std::function<void(juce::Component&)> findSettings = [&](juce::Component& c) {
+            for (auto* child : c.getChildren()) {
+                if (auto* b = dynamic_cast<juce::TextButton*>(child); b != nullptr && b->getTooltip().startsWith("Open Extended Settings"))
+                    setupBtn = b;
+                if (auto* t = dynamic_cast<juce::TabbedComponent*>(child)) settingsTabs = t;
+                findSettings(*child);
+            }
+        };
+        findSettings(*ed);
+        setupBtn->onClick();
+        findSettings(*ed);
+        const juce::StringArray unreadLabels{ "Realtime Quality:", "Offline Render Quality:", "HW Safety Buffer:",
+            "Turbo MIDI (vs Authentic 31.25 kbps UART)", "CPU Multicore Processing", "OpenGL UI Acceleration (restart editor)",
+            "Aftertouch Curve:", "Pitch Bend Override:", "Enable MPE (Per-Note Bend / Slide CC74 / Pressure)",
+            "Assignable Macros (1-8):", "Master A4 (Hz):", "Fine Tune (cents):", "Polyphony Limit (0=Def):", "Vintage Drift:",
+            "Stereo Voice Spread:", "Voice Steal Priority:", "Mono Note Priority:", "Authentic Hardware DAC Character",
+            "Show On-Screen Keyboard" };
+        juce::StringArray shown;
+        std::function<void(juce::Component&)> collect = [&](juce::Component& c) {
+            for (auto* child : c.getChildren()) {
+                if (auto* l = dynamic_cast<juce::Label*>(child); l != nullptr && unreadLabels.contains(l->getText()))
+                    shown.addIfNotAlreadyThere(l->getText());
+                if (auto* b = dynamic_cast<juce::Button*>(child); b != nullptr && unreadLabels.contains(b->getButtonText()))
+                    shown.addIfNotAlreadyThere(b->getButtonText());
+                collect(*child);
+            }
+        };
+        for (int t = 0; settingsTabs != nullptr && t < settingsTabs->getNumTabs(); ++t) {
+            settingsTabs->setCurrentTabIndex(t);
+            collect(*settingsTabs);
+        }
+        setupBtn->onClick();
+        std::printf("Extended Settings: %d controls for settings Pulse does not read\n", shown.size());
+        check(settingsTabs != nullptr && shown.isEmpty(), "Extended Settings hides the settings Pulse does not read");
+    }
     if (proc.getUiSnapshot().hw.romLoaded) {
         check(proc.getUiSnapshot().hw.program == 0, "Startup ROM program is slot 0");
         check(proc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 4,
