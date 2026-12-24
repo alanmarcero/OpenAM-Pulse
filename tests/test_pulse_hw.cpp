@@ -279,6 +279,32 @@ static void testRomFullAudioAndFeatures(const std::string& romPath, const char* 
         pumpAudioMs(80);
     }
 
+    // 3d. The lowest OSC 1 pitch has a 173 ms period, longer than the 150 ms watchdog
+    {
+        const uint8_t lowSetup[] = {
+            0xB0, 32, 16, 0xB0, 33, 64, 0xB0, 34, 1,             // OSC 1 Saw -48 st
+            0xB0, 45, 127, 0xB0, 46, 0, 0xB0, 47, 0, 0xB0, 48, 0, // OSC 1 solo
+            0x90, 36, 120
+        };
+        sendCcsSpaced(lowSetup, sizeof(lowSetup));
+        pumpAudioMs(500);
+        std::vector<float> l(96000), r(96000);
+        engine.renderBlock(board, l.data(), r.data(), 96000);
+        int stepEdges = 0;
+        int lastStep = -96000;
+        for (int i = 1; i < 96000; ++i) {
+            if (std::fabs(l[size_t(i)] - l[size_t(i - 1)]) <= 0.01f) continue;
+            if (i - lastStep > 480) ++stepEdges;
+            lastStep = i;
+        }
+        std::printf("  OSC 1 at -48 st on C2: %d step edges in 2 s\n", stepEdges);
+        CHECK(stepEdges <= 12, "OSC 1 at its lowest pitch steps only at the saw reset");
+
+        const uint8_t lowNoteOff[3] = { 0x80, 36, 0 };
+        board.queueMidiMessage(lowNoteOff, 3);
+        pumpAudioMs(80);
+    }
+
     // 4. Sweep ALL 100 patches (00..99: 40 User RAM + 59 Factory ROM + Prn Random) + Realtime CPU benchmark!
     if (sweepAll100) {
         int activeCount = 0;
