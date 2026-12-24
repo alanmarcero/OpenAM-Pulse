@@ -82,6 +82,7 @@ void PulseAnalogEngine::ingestTimerEvent(
     double& blep1Now, double& blep1Next,
     double& blep2Now, double& blep2Next,
     double& blep3Now, double& blep3Next,
+    double& crossModBlepNow, double& crossModBlepNext,
     bool& osc1Reset, bool& osc2Reset, bool& osc3Reset,
     double& osc1ResetFrac, double& osc2ResetFrac, double& osc3ResetFrac)
 {
@@ -171,10 +172,20 @@ void PulseAnalogEngine::ingestTimerEvent(
             osc3ResetFrac = frac;
         }
     }
+
+    // --- OSC 2 Cross Mod: OSC 2 pulse (PA5 ^ PA6) XOR OSC 3 square (PA7) ---
+    if ((ev.firedMask & 0xE0) && (toggled & 0xE0)) {
+        auto& o = osc_[1];
+        const double newVal = (((ev.newPa >> 5) ^ (ev.newPa >> 6) ^ (ev.newPa >> 7)) & 1) ? 1.0 : -1.0;
+        if (newVal != o.crossModState) {
+            addStepBlep(frac, newVal - o.crossModState, crossModBlepNow, crossModBlepNext);
+            o.crossModState = newVal;
+        }
+    }
 }
 
 double PulseAnalogEngine::synthesizeOsc(int idx, uint8_t waveCode, double prevPulseState, double blepNow, double blepNext,
-                                        bool didReset, double resetFrac, double osc3ForCrossMod) {
+                                        bool didReset, double resetFrac) {
     auto& o = osc_[idx];
     if (!o.active) {
         o.blepAccum = 0.0;
@@ -200,7 +211,7 @@ double PulseAnalogEngine::synthesizeOsc(int idx, uint8_t waveCode, double prevPu
     // Select analog waveshaper from live Slave PORTB[5:0]
     // Remember decoded ROM table $BAC7:
     //   OSC 1 (PORTB bits 1:0): 00=Pulse, 10=Saw, 11=Tri, 01=Tri2
-    //   OSC 2 (PORTB bits 3:2): 00=Pulse, 10=Saw, 01=Tri, 11=Cross-Mod (OSC2 x OSC3!)
+    //   OSC 2 (PORTB bits 3:2): 00=Pulse, 10=Saw, 01=Tri, 11=Cross-Mod (OSC2 XOR OSC3 squares)
     //   OSC 3 (PORTB bits 5:4): 10=Pulse, 11=Saw, 01=Tri, 00=Off
     double raw = 0.0;
     bool isPulse = false;
@@ -223,7 +234,7 @@ double PulseAnalogEngine::synthesizeOsc(int idx, uint8_t waveCode, double prevPu
         isTri   = (waveCode == 1);
     }
 
-    if (isPulse) {
+    if (isPulse || isCrossMod) {
         raw = prevPulseState + o.blepAccum + blepNow;
         o.blepAccum = blepNext;
     } else if (isSaw) {
@@ -249,14 +260,6 @@ double PulseAnalogEngine::synthesizeOsc(int idx, uint8_t waveCode, double prevPu
         }
         raw = tri + o.blepAccum + triBlepNow;
         o.blepAccum = triBlepNext;
-    } else if (isCrossMod) {
-        double sawBlepNow = 0.0, sawBlepNext = 0.0;
-        if (didReset) {
-            addStepBlep(resetFrac, -2.0 * phaseAtReset, sawBlepNow, sawBlepNext);
-        }
-        double osc2Base = (2.0 * prevPhase - 1.0) + o.blepAccum + sawBlepNow;
-        o.blepAccum = sawBlepNext;
-        raw = osc2Base * osc3ForCrossMod * 1.15;
     } else {
         o.blepAccum = 0.0;
         return 0.0;
@@ -309,6 +312,7 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
         double blep1Now = 0.0, blep1Next = 0.0;
         double blep2Now = 0.0, blep2Next = 0.0;
         double blep3Now = 0.0, blep3Next = 0.0;
+        double crossModBlepNow = 0.0, crossModBlepNext = 0.0;
         bool r1 = false, r2 = false, r3 = false;
         double rf1 = 0.0, rf2 = 0.0, rf3 = 0.0;
 
@@ -316,12 +320,14 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
         const double prevPulse0 = osc_[0].pulseState;
         const double prevPulse1 = osc_[1].pulseState;
         const double prevPulse2 = osc_[2].pulseState;
+        const double prevCrossMod = osc_[1].crossModState;
 
         for (const auto& ev : board.timerEvents()) {
             ingestTimerEvent(ev, sampleStartCycle, invCps,
                              blep1Now, blep1Next,
                              blep2Now, blep2Next,
                              blep3Now, blep3Next,
+                             crossModBlepNow, crossModBlepNext,
                              r1, r2, r3, rf1, rf2, rf3);
         }
 
@@ -340,10 +346,11 @@ void PulseAnalogEngine::renderBlock(PulseBoard& board,
         uint8_t w2 = uint8_t((pb >> 2) & 0x03);
         uint8_t w3 = board.slaveOscDisabled() ? 0 : uint8_t((pb >> 4) & 0x03);
 
-        // Synthesize OSC 3 first so OSC 2 Cross-Mod (CrS) can use OSC 3's live analog output!
-        double s3 = synthesizeOsc(2, w3, prevPulse2, blep3Now, blep3Next, r3, rf3, 0.0);
-        double s1 = synthesizeOsc(0, w1, prevPulse0, blep1Now, blep1Next, r1, rf1, 0.0);
-        double s2 = synthesizeOsc(1, w2, prevPulse1, blep2Now, blep2Next, r2, rf2, s3);
+        double s3 = synthesizeOsc(2, w3, prevPulse2, blep3Now, blep3Next, r3, rf3);
+        double s1 = synthesizeOsc(0, w1, prevPulse0, blep1Now, blep1Next, r1, rf1);
+        const bool crossMod = (w2 == 3);
+        double s2 = synthesizeOsc(1, w2, crossMod ? prevCrossMod : prevPulse1, crossMod ? crossModBlepNow : blep2Now,
+                                  crossMod ? crossModBlepNext : blep2Next, r2, rf2);
 
         // Sample-rate-invariant analog transistor avalanche noise (white + subtle warm rolloff)
         noiseState_ = noiseState_ * 1664525u + 1013904223u;

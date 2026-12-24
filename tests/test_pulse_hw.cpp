@@ -305,6 +305,37 @@ static void testRomFullAudioAndFeatures(const std::string& romPath, const char* 
         pumpAudioMs(80);
     }
 
+    // 3e. Cross Mod is the XOR of the OSC 2 and OSC 3 squares, so the OSC 3 shape does not change it
+    {
+        const uint8_t xorSetup[] = {
+            0xB0, 36, 64, 0xB0, 38, 3, 0xB0, 42, 71, 0xB0, 44, 0,    // OSC 2 Cross Mod, OSC 3 Pulse at +7 st
+            0xB0, 45, 0, 0xB0, 46, 127, 0xB0, 47, 0, 0xB0, 48, 0,    // OSC 2 solo
+            0xB0, 50, 127, 0xB0, 56, 0, 0xB0, 52, 64, 0xB0, 55, 64,  // open filter, no filter modulation
+            0xB0, 18, 0, 0xB0, 20, 127,                              // Env 2 full sustain
+            0x90, 57, 120
+        };
+        sendCcsSpaced(xorSetup, sizeof(xorSetup));
+        pumpAudioMs(300);
+        auto renderRms = [&] {
+            std::vector<float> l(48000), r(48000);
+            engine.renderBlock(board, l.data(), r.data(), 48000);
+            double sum = 0.0;
+            for (float v : l) sum += double(v) * double(v);
+            return std::sqrt(sum / 48000.0);
+        };
+        const double rmsPulse = renderRms();
+        const uint8_t osc3Saw[3] = { 0xB0, 44, 1 };
+        sendCcsSpaced(osc3Saw, sizeof(osc3Saw));
+        pumpAudioMs(100);
+        const double rmsSaw = renderRms();
+        std::printf("  Cross Mod RMS with OSC 3 Pulse %.4f, Saw %.4f\n", rmsPulse, rmsSaw);
+        CHECK(rmsPulse > 0.01 && std::fabs(rmsSaw / rmsPulse - 1.0) < 0.1, "Cross Mod does not change with the OSC 3 shape");
+
+        const uint8_t xorNoteOff[3] = { 0x80, 57, 0 };
+        board.queueMidiMessage(xorNoteOff, 3);
+        pumpAudioMs(80);
+    }
+
     // 4. Sweep ALL 100 patches (00..99: 40 User RAM + 59 Factory ROM + Prn Random) + Realtime CPU benchmark!
     if (sweepAll100) {
         int activeCount = 0;

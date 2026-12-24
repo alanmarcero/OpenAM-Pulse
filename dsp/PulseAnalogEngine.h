@@ -88,6 +88,7 @@ private:
         double phase = 0.0;            // 0..1 continuous ramp phase
         double phaseInc = 0.0;         // Cycles per sample
         double pulseState = -1.0;      // Live hardware XOR pulse output (+1 / -1)
+        double crossModState = -1.0;   // OSC 2 Cross Mod: OSC 2 pulse XOR OSC 3 square (+1 / -1)
         double pulseDuty = 0.5;        // Tracked duty cycle from OC4/OC2
         uint64_t lastPwEdgeCycle = 0;
         double blepAccum = 0.0;        // Deferred PolyBLEP residual for next sample
@@ -102,6 +103,7 @@ private:
             phase = 0.0;
             phaseInc = 0.0;
             pulseState = -1.0;
+            crossModState = -1.0;
             pulseDuty = 0.5;
             lastPwEdgeCycle = 0;
             blepAccum = 0.0;
@@ -164,11 +166,12 @@ private:
                           double& blep1Now, double& blep1Next,
                           double& blep2Now, double& blep2Next,
                           double& blep3Now, double& blep3Next,
+                          double& crossModBlepNow, double& crossModBlepNext,
                           bool& osc1Reset, bool& osc2Reset, bool& osc3Reset,
                           double& osc1ResetFrac, double& osc2ResetFrac, double& osc3ResetFrac);
 
     double synthesizeOsc(int idx, uint8_t waveCode, double prevPulseState, double blepNow, double blepNext,
-                         bool didReset, double resetFrac, double osc3ForCrossMod);
+                         bool didReset, double resetFrac);
 };
 
 } // namespace pulse
