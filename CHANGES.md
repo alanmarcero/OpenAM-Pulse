@@ -17,5 +17,5 @@
 - The ROM programs P41 to P99 are named "Factory ROM" instead of names that described sounds they do not make.
 - The ANALOG quick menu has Lock and MIDI CC items like the other controls.
 - Report a 154 s tail, which covers the longest release and the Post-FX delay, so offline bounces keep the whole ring.
-- The Alan M Bank A program "PLK MogsSeven" is now "PLK MiniSeven", and the presets README gives the names file's correct SHA-256.
+- The Alan M Bank A pluck program is renamed "PLK MiniSeven", and the presets README gives the names file's correct SHA-256.
 - The README images show the default Master Output level.
