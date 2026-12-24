@@ -280,7 +280,7 @@ inline const std::array<ParamSpec, kParamCount>& allParams() {
         { ParamId::PitchModAmt,    "pitch_mod_amt", "Pitch Mod Amount", "P MOD", 61, 0x21, 0, 127, 64, true,  false, ControlKind::Knob,   ParamFormat::Bipolar64 },
         // $22:$23 holds a resolved 16-bit mod-source pointer (same layout as VcfModSrc $45:$46).
         { ParamId::PitchModSrc,    "pitch_mod_src", "Pitch Mod Source", "P SRC", 60, kNoRam, 0,  15,  0, false, false, ControlKind::Menu,   ParamFormat::ModSrc },
-        { ParamId::GlideTime,      "glide",         "Glide Rate",       "GLIDE",  5, 0x24, 0, 127,  0, false, false, ControlKind::Knob,   ParamFormat::GlideTime },
+        { ParamId::GlideTime,      "glide",         "Portamento Time",  "GLIDE",  5, 0x24, 0, 127,  0, false, false, ControlKind::Knob,   ParamFormat::GlideTime },
         { ParamId::GlideMode,      "glide_mode",    "Portamento Mode",  "MODE",  62, 0x25, 0,   1,  0, false, false, ControlKind::Toggle, ParamFormat::GlideMode },
         { ParamId::PitchbendScale, "pb_scale",      "Pitchbend Scale",  "PBEND", 63, 0x26, 0,  24,  2, false, false, ControlKind::Knob,   ParamFormat::PitchbendSt },
         // ARPEGGIATOR
