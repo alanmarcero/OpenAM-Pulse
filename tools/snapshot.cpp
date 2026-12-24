@@ -889,6 +889,10 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
             pumpOne();
             check(gestures.changes[masterIdx] == changesAtFloor && gestures.allClosed(),
                   "Clamped Master Output drag does not spam redundant host parameter notifications");
+            // The screenshots render this processor next, so Master Output goes back to its default.
+            auto* masterParam = proc.apvts().getParameter("master_gain");
+            masterParam->setValueNotifyingHost(masterParam->getDefaultValue());
+            pumpOne();
         }
 
         // Regression: concurrent host automation write while dragging keeps gestures strictly balanced
