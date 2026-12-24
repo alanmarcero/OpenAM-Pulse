@@ -1066,6 +1066,11 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
                   && suite::LastSessionState::isPluginHelperProcessName("vst3plugintesthost")
                   && !suite::LastSessionState::isPluginHelperProcessName("reaper"),
               "Validators and test hosts do not write the last-session file");
+#if JUCE_MAC
+        suite::LastSessionState settingsProbe(freshProc, "OpenAM-Pulse");
+        check(settingsProbe.standaloneSettingsFile() == juce::File("~/Library/Application Support/OpenAM-Pulse.settings"),
+              "Crash recovery checks the settings file the Standalone writes");
+#endif
     }
 
     // 8. Alan M Bank A startup stepping, hardware bank access, clearing triggers, and v2 state compatibility
