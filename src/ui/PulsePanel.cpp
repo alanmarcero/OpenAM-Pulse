@@ -2467,8 +2467,8 @@ void PulsePanel::mouseDown(const juce::MouseEvent& e) {
         const auto& slot = editorDeck_.controlSlots()[size_t(slotIdx)];
         const auto& s = pulseparams::spec(slot.id);
 
-        if (e.mods.isPopupMenu()) {
-            openEditorParamMenu(slotIdx);
+        if (e.mods.isPopupMenu() || e.mods.isAltDown()) {
+            proc_.midiCc().showMenu(s.apvtsId, *this, logicalToScreenRect(slot.bounds));
             return;
         }
         if (s.kind == pulseparams::ControlKind::Toggle) {
@@ -2496,7 +2496,16 @@ void PulsePanel::mouseDown(const juce::MouseEvent& e) {
         return;
     }
 
-    if (e.mods.isPopupMenu()) return;
+    if (e.mods.isPopupMenu() || e.mods.isAltDown()) {
+        if (getMasterKnobRect().expanded(5.0f).contains(lp))
+            proc_.midiCc().showMenu("master_gain", *this, logicalToScreenRect(getMasterKnobRect()));
+        for (int col = 0; col < 6; ++col) {
+            const auto info = getUpperKnobInfo(std::clamp<int>(snap_.hw.activeRow, 0, 5), col, snap_.hw.shiftPage2);
+            if (getPotRect(col).contains(lp) && info.paramId != pulseparams::ParamId::Count)
+                proc_.midiCc().showMenu(pulseparams::spec(info.paramId).apvtsId, *this, logicalToScreenRect(getPotRect(col)));
+        }
+        return;
+    }
 
     if (getFwPillRect(false).contains(lp) && snap_.hasPulseRom && snap_.usingPulsePlus) {
         proc_.uiSwitchFirmware(false);
