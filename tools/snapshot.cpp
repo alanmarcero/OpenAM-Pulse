@@ -1071,6 +1071,32 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         check(settingsProbe.standaloneSettingsFile() == juce::File("~/Library/Application Support/OpenAM-Pulse.settings"),
               "Crash recovery checks the settings file the Standalone writes");
 #endif
+
+        suite::ExtendedSettingsDialog::Callbacks editorCb;
+        editorCb.onSaveDefaults = [] {};
+        suite::ExtendedSettingsDialog settingsDlg(freshProc.getExtendedSettings(), &freshProc.midiCc(), &freshProc.mtsClient(),
+                                                  freshProc.buildHardwareRomInfo(), std::move(editorCb));
+        int deadButtons = 0;
+        std::function<void(juce::Component&)> countDeadButtons = [&](juce::Component& c) {
+            for (auto* child : c.getChildren()) {
+                if (auto* tb = dynamic_cast<juce::TextButton*>(child)) {
+                    const juce::StringArray deadLabels{ "Load Scala (.scl)...", "Load Keyboard Map (.kbm)...", "Load AnaMark (.tun)...",
+                                                        "Reset to 12-TET", "Save CC Profile", "Load CC Profile" };
+                    if (deadLabels.contains(tb->getButtonText())) ++deadButtons;
+                }
+                countDeadButtons(*child);
+            }
+        };
+        for (auto* child : settingsDlg.getChildren()) {
+            if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(child)) {
+                for (int t = 0; t < tabs->getNumTabs(); ++t) {
+                    tabs->setCurrentTabIndex(t);
+                    countDeadButtons(*tabs);
+                }
+            }
+        }
+        std::printf("Extended Settings: %d buttons without a callback\n", deadButtons);
+        check(deadButtons == 0, "Extended Settings shows no button whose callback is empty");
     }
 
     // 8. Alan M Bank A startup stepping, hardware bank access, clearing triggers, and v2 state compatibility
