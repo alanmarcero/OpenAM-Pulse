@@ -86,6 +86,8 @@ static void testFormattingSemantics() {
     CHECK(formatValue(spec(ParamId::Panning), 0) == "L64", "Pan 0 -> L64");
     CHECK(formatValue(spec(ParamId::Panning), 127) == "R63", "Pan 127 -> R63");
     CHECK(formatValue(spec(ParamId::GlideTime), 0) == "OFF", "Glide 0 -> OFF");
+    // Manual p.58: CC 5 is Portamento Time; a higher value glides longer.
+    CHECK(std::string(spec(ParamId::GlideTime).fullName) == "Portamento Time", "Glide is named Portamento Time");
     CHECK(formatValue(spec(ParamId::GlideTime), 42) == "42", "Glide 42 -> 42");
     CHECK(formatValue(spec(ParamId::GlideMode), 0) == "NORM", "GlideMode 0 -> NORM");
     CHECK(formatValue(spec(ParamId::GlideMode), 1) == "LEG", "GlideMode 1 -> LEG");
