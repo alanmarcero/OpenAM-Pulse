@@ -36,5 +36,5 @@ LD StarEater
 LD Traunce
 LD Universe
 LD Walken
-PLK MogsSeven
+PLK MiniSeven
 PLK Wrath
