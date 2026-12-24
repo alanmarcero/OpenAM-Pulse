@@ -1462,6 +1462,87 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         }
     }
 
+    // SUITE-022: the longest REL 127 release through the Post-FX delay and reverb at their maximums ends within the tail.
+    {
+        OpenAmPulseProcessor tp;
+        tp.setPlayConfigDetails(0, 2, 48000.0, 512);
+        tp.prepareToPlay(48000.0, 512);
+        if (!tp.getUiSnapshot().hw.romLoaded) {
+            std::printf("Tail: skipped without a ROM\n");
+        } else {
+            juce::MemoryBlock savedState;
+            tp.getStateInformation(savedState);
+            const auto savedExt = tp.getExtendedSettings();
+            // At 30 BPM the half-note delay clamps to its 1.9 s maximum.
+            struct SlowTempo final : juce::AudioPlayHead {
+                juce::Optional<PositionInfo> getPosition() const override { PositionInfo p; p.setBpm(30.0); return p; }
+            } slowTempo;
+            tp.setPlayHead(&slowTempo);
+            juce::AudioBuffer<float> b(2, 512);
+            // Renders up to maxSecs and returns the last time the output reaches `level`.
+            // With stopAfterQuiet > 0 it stops once the output stays below `level` that long.
+            auto render = [&](const std::vector<juce::MidiMessage>& events, double maxSecs, float level, float* peak,
+                              double stopAfterQuiet) {
+                double lastLoud = -1.0;
+                const int blocks = int(std::ceil(maxSecs * 48000.0 / 512.0));
+                for (int i = 0; i < blocks; ++i) {
+                    b.clear();
+                    juce::MidiBuffer m;
+                    if (i == 0) for (const auto& e : events) m.addEvent(e, 0);
+                    tp.processBlock(b, m);
+                    for (int s = 0; s < 512; ++s) {
+                        const float x = std::max(std::abs(b.getSample(0, s)), std::abs(b.getSample(1, s)));
+                        if (peak != nullptr) *peak = std::max(*peak, x);
+                        if (x >= level) lastLoud = (i * 512 + s + 1) / 48000.0;
+                    }
+                    if (stopAfterQuiet > 0.0 && (i + 1) * 512 / 48000.0 - std::max(lastLoud, 0.0) > stopAfterQuiet) break;
+                }
+                return lastLoud;
+            };
+            tp.uiSwitchFirmware(false);
+            render({}, 2.0, 2.0f, nullptr, 0.0);
+            tp.uiSelectProgram(40);
+            // One saw through the open filter with no modulation; ENV 2 (the VCA) at A 0, S 127.
+            // KEY -64 on the lowest note gives the longest release (KEY +63 on the highest note gives the same).
+            auto playLowestNote = [&](int release, float* heldPeak) {
+                std::vector<juce::MidiMessage> cc;
+                for (const auto& [num, val] : std::initializer_list<std::pair<int, int>>{
+                         { 34, 1 }, { 45, 127 }, { 46, 0 }, { 47, 0 }, { 48, 0 }, { 49, 0 }, { 50, 127 }, { 56, 0 },
+                         { 52, 64 }, { 55, 64 }, { 57, 127 }, { 58, 64 }, { 61, 64 }, { 108, 0 }, { 111, 0 }, { 114, 0 },
+                         { 117, 0 }, { 102, 0 }, { 5, 0 }, { 18, 0 }, { 19, 0 }, { 20, 127 }, { 21, release }, { 30, 0 },
+                         { 31, 0 } })
+                    cc.push_back(juce::MidiMessage::controllerEvent(1, num, val));
+                render(cc, 0.5, 2.0f, nullptr, 0.0);
+                render({ juce::MidiMessage::noteOn(1, 0, uint8_t(127)) }, 2.0, 2.0f, heldPeak, 0.0);
+            };
+            float peak = 0.0f;
+            playLowestNote(127, &peak);
+            const double release = render({ juce::MidiMessage::noteOff(1, 0) }, 300.0, peak * 1.0e-3f, nullptr, 5.0);
+            auto ext = savedExt;
+            auto& fx = ext.rt.postFx;
+            fx.enabled = fx.delayOn = fx.delaySync = fx.reverbOn = true;
+            fx.delayDiv = 5;
+            fx.delayFeedback = 0.88f;
+            fx.reverbSize = 0.95f;
+            fx.delayDamp = fx.reverbDamp = 0.0f;
+            fx.delayMix = fx.reverbMix = 1.0f;
+            tp.applyExtendedSettings(ext);
+            float outPeak = 0.0f;
+            playLowestNote(127, &outPeak);
+            // The output's peak while the note is held stands for 0 dBFS, so -60 dBFS is 60 dB below it.
+            const double ring = render({ juce::MidiMessage::noteOff(1, 0) }, 300.0, outPeak * 1.0e-3f, nullptr, 5.0);
+            const double tail = tp.getTailLengthSeconds();
+            std::printf("Tail: REL 127 falls 60 dB in %.1f s; with the delay and reverb at maximum the output peaks at %.1f dBFS "
+                        "and stays 60 dB below that from %.1f s after note-off; tail %.0f s\n",
+                        release, double(juce::Decibels::gainToDecibels(outPeak)), ring, tail);
+            check(release > 0.0 && ring > 0.0 && ring < tail,
+                  "The longest REL 127 release through the Post-FX delay and reverb ends within the tail");
+            tp.setPlayHead(nullptr);
+            tp.applyExtendedSettings(savedExt);
+            tp.setStateInformation(savedState.getData(), int(savedState.getSize()));
+        }
+    }
+
     std::printf("UI Invariants summary: %s (%d failures)\n", fails == 0 ? "ALL PASSED" : "FAILED", fails);
     return fails;
 }

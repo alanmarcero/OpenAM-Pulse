@@ -77,7 +77,8 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 1.5; }
+    // 62 s amp release at REL 127 (measured, longest key follow) + 92 s Post-FX delay ring, both to -60 dB.
+    double getTailLengthSeconds() const override { return 154.0; }
 
     int getNumPrograms() override { return 100; }
     int getCurrentProgram() override { return currentProgram_.load(std::memory_order_relaxed); }
