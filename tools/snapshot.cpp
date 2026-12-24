@@ -1060,6 +1060,12 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         std::printf("SoftClip: -6 dBFS max change %.6f, +6 dBFS peak %.6f\n", maxDiff, maxLoud);
         check(maxDiff == 0.0f && maxLoud <= std::pow(10.0f, -0.3f / 20.0f) + 1.0e-6f,
               "SoftClip is transparent at -6 dBFS and stays at the ceiling at +6 dBFS");
+
+        check(suite::LastSessionState::isPluginHelperProcessName("auvaltool")
+                  && suite::LastSessionState::isPluginHelperProcessName("pluginval")
+                  && suite::LastSessionState::isPluginHelperProcessName("vst3plugintesthost")
+                  && !suite::LastSessionState::isPluginHelperProcessName("reaper"),
+              "Validators and test hosts do not write the last-session file");
     }
 
     // 8. Alan M Bank A startup stepping, hardware bank access, clearing triggers, and v2 state compatibility
