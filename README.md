@@ -1,6 +1,6 @@
 # OpenAM-Pulse
 
-Hardware-level emulator of the 1995 Pulse and Pulse+ 3-oscillator programmable monophonic analog synthesizer, packaged as a VST3, AU, LV2, and Standalone instrument. It executes the original dual Motorola MC68HC11E1 Master (`IC1007`) and Slave (`IC1011`) microcontrollers in cycle-accurate lockstep at 3.000 MHz E-clock (12.000 MHz crystal) directly from a 32 KB (`27C256`) EPROM binary, including Master's power-on SCI bootstrap upload of Slave's firmware, and feeds the resulting 3.000 MHz hardware timer edges and 12-bit DAC voltages into a circuit-level model of the analog voice board and 24 dB/oct discrete transistor ladder filter.
+Hardware-level emulator of the 1995 Pulse and Pulse+ 3-oscillator programmable monophonic analog synthesizer, packaged as a VST3, AU, CLAP, LV2, and Standalone instrument. It executes the original dual Motorola MC68HC11E1 Master (`IC1007`) and Slave (`IC1011`) microcontrollers in cycle-accurate lockstep at 3.000 MHz E-clock (12.000 MHz crystal) directly from a 32 KB (`27C256`) EPROM binary, including Master's power-on SCI bootstrap upload of Slave's firmware, and feeds the resulting 3.000 MHz hardware timer edges and 12-bit DAC voltages into a circuit-level model of the analog voice board and 24 dB/oct discrete transistor ladder filter.
 
 Unofficial hardware preservation project; independent software instrument.
 
@@ -67,7 +67,7 @@ Measured at 48 kHz unless noted:
 
 ## Building from source
 
-Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3 and Standalone, plus AU on macOS and LV2 on Linux (override via `-DPULSE_FORMATS=...`). JUCE 8.0.9 is fetched from GitHub unless `-DPULSE_JUCE_DIR=/path/to/JUCE` is set.
+Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3 and Standalone, plus AU on macOS and LV2 on Linux (override via `-DPULSE_FORMATS=...`). CLAP builds on every platform (`-DOPENAM_BUILD_CLAP=OFF` turns it off). JUCE 8.0.9 is fetched from GitHub unless `-DPULSE_JUCE_DIR=/path/to/JUCE` is set.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -80,7 +80,7 @@ On Windows with LLVM `clang-cl`, Ninja, and `xwin`:
 .\build.ps1
 ```
 
-Outputs are written under `build/OpenAMPulse_artefacts/Release/` (`VST3/OpenAM-Pulse.vst3`, `AU/OpenAM-Pulse.component` on macOS, `LV2/OpenAM-Pulse.lv2` on Linux, and `Standalone/OpenAM-Pulse`).
+Outputs are written under `build/OpenAMPulse_artefacts/Release/` (`VST3/OpenAM-Pulse.vst3`, `AU/OpenAM-Pulse.component` on macOS, `LV2/OpenAM-Pulse.lv2` on Linux, `CLAP/OpenAM-Pulse.clap`, and `Standalone/OpenAM-Pulse`).
 
 ### Running tests
 
