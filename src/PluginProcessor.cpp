@@ -83,21 +83,8 @@ void copyCString(char (&dst)[N], const char* src) noexcept {
 const char* getFactoryPatchHint(int idx0to99) {
     if (idx0to99 == 99) return "RANDOM GENERATOR";
     if (idx0to99 < 40)  return "USER RAM";
-    static constexpr const char* kRomHints[59] = {
-        "ANALOG BASS", "ACID LINE", "PULSE LEAD", "SYNC SCREAM", "SUB WEIGHT",
-        "LADDER FUNK", "SAW STACK", "PWM PAD", "RESO ZAP", "TECHNO BASS",
-        "DARK ARPEG", "CROSS MOD", "FAT UNISON", "DIRTY 303", "SQUARE SUB",
-        "BRASS STAB", "PLUCK SEQ", "KICK DRUM", "SNARE HIT", "NOISE SWEEP",
-        "FM BELL", "LASER FX", "DEEP HOUSE", "TRANCE ARP", "MONO LEAD",
-        "FUNK CLAV", "DETUNE BASS", "WARM TRI", "FILTER PING", "ACID SQUELCH",
-        "ROBOT VOICE", "RETRO GAME", "DUB CHORD", "HARD SYNC", "SWEEP BASS",
-        "PERC TOM", "HI-HAT", "SPACE DRONE", "SINE SUB", "ELECTRO ZAP",
-        "POWER FIFTH", "GROWL BASS", "SHARP LEAD", "CHIRP ARP", "LIQUID ACID",
-        "RING BELL", "DARK TECH", "BUZZ SAW", "HOLLOW PWM", "VELO BASS",
-        "MOD MATRIX", "PANNING ARP", "RESO LEAD", "SUB DROP", "RAVE STAB",
-        "CLASSIC LADDER", "ANALOG FAT", "INIT SAW", "TEST TONE"
-    };
-    return kRomHints[idx0to99 - 40];
+    // A Pulse program dump has no name field, so the ROM programs get a neutral label.
+    return "Factory ROM";
 }
 
 } // namespace

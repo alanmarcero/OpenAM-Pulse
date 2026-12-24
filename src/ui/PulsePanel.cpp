@@ -717,7 +717,7 @@ void PulsePanel::drawTopHeaderBar(juce::Graphics& g) const {
     drawFwSeg(rStd,  "PULSE 2.01",  !snap_.usingPulsePlus, snap_.hasPulseRom,     hoverFwPill_ == 0);
     drawFwSeg(rPlus, "PULSE+ 2.01",  snap_.usingPulsePlus, snap_.hasPulsePlusRom, hoverFwPill_ == 1);
 
-    // Centered Patch Browser Bar ("P41 · ANALOG BASS  < >")
+    // Centered Patch Browser Bar ("P41 · Factory ROM  < >")
     const auto pr = getPatchBannerRect();
     const auto prevR = getPatchStepRect(false);
     const auto nextR = getPatchStepRect(true);
