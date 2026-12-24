@@ -503,7 +503,7 @@ inline ParamId matrixCellParam(int row, int col, bool page2, bool usingPulsePlus
         { ParamId::Lfo1Speed,   ParamId::Lfo2Speed,   ParamId::Osc2Sync,     ParamId::Osc1Level,   ParamId::Osc2Level,     ParamId::Osc3Level },
         { ParamId::Env1Attack,  ParamId::Env1Decay,   ParamId::Env1Sustain,  ParamId::Env1Release, ParamId::Env1Keytrack,  ParamId::Env1Trigger },
         { ParamId::PitchModAmt, ParamId::GlideTime,   ParamId::Count,        ParamId::Mod1Source,  ParamId::Mod1Amount,    ParamId::Mod1Dest },
-        { ParamId::ArpActive,   ParamId::ArpTempo,    ParamId::ArpMode,      ParamId::PitchbendScale, ParamId::Count,      ParamId::Count },
+        { ParamId::ArpActive,   ParamId::ArpTempo,    ParamId::ArpMode,      ParamId::PitchbendScale, ParamId::GlobalMasterTune, ParamId::GlobalMidiChannel },
         { ParamId::Cutoff,      ParamId::VcfEnv1Sens, ParamId::VcfModAmt,    ParamId::Resonance,   ParamId::Volume,        ParamId::Panning }
     };
     static constexpr ParamId kP2[6][6] = {
@@ -511,10 +511,12 @@ inline ParamId matrixCellParam(int row, int col, bool page2, bool usingPulsePlus
         { ParamId::Lfo1Shape,   ParamId::Lfo2Delay,   ParamId::Osc2Keytrack, ParamId::Osc1Level,   ParamId::ExtInLevel,    ParamId::NoiseLevel },
         { ParamId::Env2Attack,  ParamId::Env2Decay,   ParamId::Env2Sustain,  ParamId::Env2Release, ParamId::Env2Keytrack,  ParamId::Env2Trigger },
         { ParamId::PitchModSrc, ParamId::GlideMode,   ParamId::Count,        ParamId::Mod1Source,  ParamId::Mod1Amount,    ParamId::Mod1Dest },
-        { ParamId::ArpRange,    ParamId::ArpClock,    ParamId::ArpMode,      ParamId::PitchbendScale, ParamId::Count,      ParamId::Count },
+        { ParamId::ArpRange,    ParamId::ArpClock,    ParamId::ArpMode,      ParamId::PitchbendScale, ParamId::GlobalControlX,   ParamId::GlobalDeviceId },
         { ParamId::VcfKeytrack, ParamId::VcfVeloSens, ParamId::VcfModSrc,    ParamId::Resonance,   ParamId::VcaVeloSens,   ParamId::Panning }
     };
 
+    // On the Pulse+ these two knobs select a global and set its value (manual p.48).
+    if (row == 4 && col >= 4 && usingPulsePlus) return ParamId::Count;
     if (row == 1 && col == 4 && page2 && !usingPulsePlus) {
         return ParamId::Osc2Level;
     }

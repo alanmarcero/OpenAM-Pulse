@@ -239,7 +239,10 @@ static void testDiffRamSyncAndMatrixMap() {
     CHECK(matrixCellParam(3, 4, false, false, 2) == ParamId::Mod3Amount, "Row 3 Col 4 slot 2 == Mod3Amount");
     CHECK(matrixCellParam(4, 1, true, false, 0) == ParamId::ArpClock, "Row 4 Col 1 P2 == ArpClock");
     CHECK(matrixCellParam(4, 3, false, false, 0) == ParamId::PitchbendScale, "Row 4 Col 3 == PitchbendScale");
-    CHECK(matrixCellParam(4, 4, false, false, 0) == ParamId::Count, "Row 4 Col 4 == GLB Select");
+    // Manual p.38: on the Pulse, GLB knobs 5 and 6 are Mastertune / Control X and MIDI Channel / ID.
+    CHECK(matrixCellParam(4, 4, false, false, 0) == ParamId::GlobalMasterTune, "Row 4 Col 4 P1 on Pulse == Mastertune");
+    CHECK(matrixCellParam(4, 5, true, false, 0) == ParamId::GlobalDeviceId, "Row 4 Col 5 P2 on Pulse == ID");
+    CHECK(matrixCellParam(4, 4, false, true, 0) == ParamId::Count, "Row 4 Col 4 on Pulse+ == GLB Select");
 }
 
 static void testMidiOutStreamParser() {
