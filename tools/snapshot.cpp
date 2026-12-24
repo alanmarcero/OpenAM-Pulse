@@ -220,6 +220,7 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
     check(!proc.isPatchDirty(), "Startup patch is not marked dirty");
     check(proc.getNumPrograms() == 100, "getNumPrograms remains 100");
     check(proc.getProgramName(0) == "P01 - BA AlwaysMono"
+          && proc.getProgramName(38) == "P39 - PLK MiniSeven"
           && proc.getProgramName(39) == "P40 - PLK Wrath"
           && proc.getProgramName(40) == "P41 - Factory ROM"
           && proc.getProgramName(99) == "Prn - Random Generator"

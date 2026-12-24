@@ -7,7 +7,7 @@
 | File | Size | SHA-256 | Notes |
 |---|---|---|---|
 | `Alan_M_Pulse_Bank_A.syx` | 3,080 bytes | `f92634ac62e2c4fdb0f0fa9ad51f24bfc6cf7bf11d0c07db4a289287a37dd5ea` | 40 x 77-byte Pulse `SNDP` frames (`P01..P40`, slots `0..39`, broadcast device ID `0x7F`, exact `sum(msg[6..74]) & 0x7F` checksums) |
-| `Alan_M_Pulse_Bank_A_names.txt` | 479 bytes | `00f4412c9529a5783dcc1885e7456952cb0ed483c29b65b846369884f8f2ae9a` | 40 ASCII patch names (one per line); raw Pulse 77-byte SysEx carries no name field |
+| `Alan_M_Pulse_Bank_A_names.txt` | 479 bytes | `38583f399ea5fb686f45db5a43c685e1d91be071fa81bf9a3ca423343f245c13` | 40 ASCII patch names (one per line); raw Pulse 77-byte SysEx carries no name field |
 
 ## Contents
 
