@@ -1129,6 +1129,18 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         }
         std::printf("Extended Settings: %d buttons without a callback\n", deadButtons);
         check(deadButtons == 0, "Extended Settings shows no button whose callback is empty");
+
+        juce::MemoryBlock tuneState;
+        freshProc.getStateInformation(tuneState);
+        auto tuneXml = juce::AudioProcessor::getXmlFromBinary(tuneState.getData(), (int) tuneState.getSize());
+        const int masterTune = tuneXml->getChildByName("PARAMS")->getChildByAttribute("id", "glb_tune")->getIntAttribute("value");
+        tuneXml->setAttribute("glbTune", masterTune == 74 ? 64 : 74);
+        juce::AudioProcessor::copyXmlToBinary(*tuneXml, tuneState);
+        freshProc.setStateInformation(tuneState.getData(), (int) tuneState.getSize());
+        freshProc.getStateInformation(tuneState);
+        tuneXml = juce::AudioProcessor::getXmlFromBinary(tuneState.getData(), (int) tuneState.getSize());
+        std::printf("Global tune: glb_tune %d, glbTune %d after restoring a stale glbTune\n", masterTune, tuneXml->getIntAttribute("glbTune"));
+        check(tuneXml->getIntAttribute("glbTune") == masterTune, "Master Tune wins over a stale saved glbTune");
     }
 
     // 8. Alan M Bank A startup stepping, hardware bank access, clearing triggers, and v2 state compatibility

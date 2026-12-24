@@ -1623,14 +1623,7 @@ void OpenAmPulseProcessor::setStateInformation(const void* data, int sizeInBytes
         }
         if (root.hasProperty("glbStartupProg"))
             globals_.startupProgram = static_cast<uint8_t>(std::clamp<int>(root.getProperty("glbStartupProg", 40), 0, 99));
-        if (root.hasProperty("glbTune"))
-            globals_.masterTune = static_cast<uint8_t>(std::clamp<int>(root.getProperty("glbTune", 64), 54, 74));
-        if (root.hasProperty("glbCtrlX"))
-            globals_.controlX = static_cast<uint8_t>(std::clamp<int>(root.getProperty("glbCtrlX", 4), 0, 127));
-        if (root.hasProperty("glbMidiCh"))
-            globals_.midiChannel = static_cast<uint8_t>(std::clamp<int>(root.getProperty("glbMidiCh", 0), 0, 33));
-        if (root.hasProperty("glbDevId"))
-            globals_.deviceId = static_cast<uint8_t>(std::clamp<int>(root.getProperty("glbDevId", 0), 0, 126));
+        // The glb_* parameters above set the other globals. Their saved attributes can be stale.
 
         const int savedBundled = int(root.getProperty("activeBundledSlot", -1));
         activeBundledSlot_.store((savedBundled >= 0 && savedBundled < kAlanMBankSlots) ? savedBundled : -1,
