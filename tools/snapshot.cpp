@@ -1040,6 +1040,26 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
                   && freshProc.getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 95,
               "Regression: pastePatchFromClipboard preserves locked master_gain and locked cutoff");
         freshProc.midiCc().setLocked("cutoff", false);
+
+        suite::SafetyLimiter softClip;
+        softClip.prepare(48000.0);
+        softClip.setMode(suite::SafetyLimiter::Mode::SoftClip);
+        float maxDiff = 0.0f;
+        float maxLoud = 0.0f;
+        for (const float amp : { 0.5012f, 1.9953f }) { // -6 and +6 dBFS
+            std::vector<float> sine(4800);
+            for (size_t i = 0; i < sine.size(); ++i)
+                sine[i] = amp * float(std::sin(2.0 * juce::MathConstants<double>::pi * 1000.0 * double(i) / 48000.0));
+            auto out = sine;
+            softClip.process(out.data(), out.data(), int(out.size()));
+            for (size_t i = 0; i < out.size(); ++i) {
+                if (amp < 1.0f) maxDiff = std::max(maxDiff, std::fabs(out[i] - sine[i]));
+                else maxLoud = std::max(maxLoud, std::fabs(out[i]));
+            }
+        }
+        std::printf("SoftClip: -6 dBFS max change %.6f, +6 dBFS peak %.6f\n", maxDiff, maxLoud);
+        check(maxDiff == 0.0f && maxLoud <= std::pow(10.0f, -0.3f / 20.0f) + 1.0e-6f,
+              "SoftClip is transparent at -6 dBFS and stays at the ceiling at +6 dBFS");
     }
 
     // 8. Alan M Bank A startup stepping, hardware bank access, clearing triggers, and v2 state compatibility
