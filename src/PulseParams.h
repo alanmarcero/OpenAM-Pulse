@@ -275,7 +275,8 @@ inline const std::array<ParamSpec, kParamCount>& allParams() {
         { ParamId::Lfo1Speed, "lfo1_spd", "LFO 1 Speed", "L1 SPD", 24, 0x11, 0, 127, 48, false, false, ControlKind::Knob, ParamFormat::Unipolar127 },
         { ParamId::Lfo1Shape, "lfo1_shp", "LFO 1 Shape", "L1 SHP", 25, 0x12, 0,   7,  0, false, false, ControlKind::Menu, ParamFormat::Lfo1Shape },
         { ParamId::Lfo2Speed, "lfo2_spd", "LFO 2 Speed", "L2 SPD", 26, 0x13, 0, 127, 48, false, false, ControlKind::Knob, ParamFormat::Unipolar127 },
-        { ParamId::Lfo2Delay, "lfo2_dly", "LFO 2 Delay", "L2 DLY", 27, 0x14, 0, 127,  0, false, false, ControlKind::Knob, ParamFormat::Unipolar127 },
+        // Same text as Portamento Time: the v2.01 display reads OFF at 0 (manual p.27).
+        { ParamId::Lfo2Delay, "lfo2_dly", "LFO 2 Delay", "L2 DLY", 27, 0x14, 0, 127,  0, false, false, ControlKind::Knob, ParamFormat::GlideTime },
         // PITCH / GLIDE
         { ParamId::PitchModAmt,    "pitch_mod_amt", "Pitch Mod Amount", "P MOD", 61, 0x21, 0, 127, 64, true,  false, ControlKind::Knob,   ParamFormat::Bipolar64 },
         // $22:$23 holds a resolved 16-bit mod-source pointer (same layout as VcfModSrc $45:$46).

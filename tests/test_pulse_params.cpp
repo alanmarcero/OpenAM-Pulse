@@ -89,6 +89,8 @@ static void testFormattingSemantics() {
     // Manual p.58: CC 5 is Portamento Time; a higher value glides longer.
     CHECK(std::string(spec(ParamId::GlideTime).fullName) == "Portamento Time", "Glide is named Portamento Time");
     CHECK(formatValue(spec(ParamId::GlideTime), 42) == "42", "Glide 42 -> 42");
+    // Manual p.27: LFO 2 Delay 0 is off, and the v2.01 display reads OFF there.
+    CHECK(formatValue(spec(ParamId::Lfo2Delay), 0) == "OFF", "LFO 2 Delay 0 -> OFF");
     CHECK(formatValue(spec(ParamId::GlideMode), 0) == "NORM", "GlideMode 0 -> NORM");
     CHECK(formatValue(spec(ParamId::GlideMode), 1) == "LEG", "GlideMode 1 -> LEG");
     CHECK(formatValue(spec(ParamId::ArpTempo), 0) == "EXT", "ArpTempo 0 -> EXT");
