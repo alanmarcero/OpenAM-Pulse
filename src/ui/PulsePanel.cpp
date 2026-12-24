@@ -107,7 +107,7 @@ static constexpr const char* kModSourcesLeft[7] = {
     "2 LFO1 * Modw.",
     "3 LFO1 * Aftert.",
     "4 LFO2",
-    "5 LFO2 * Env2",
+    "5 LFO2 * Env1",
     "6 Envelope 1"
 };
 
