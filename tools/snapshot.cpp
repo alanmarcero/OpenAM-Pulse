@@ -221,10 +221,14 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
     check(proc.getNumPrograms() == 100, "getNumPrograms remains 100");
     check(proc.getProgramName(0) == "P01 - BA AlwaysMono"
           && proc.getProgramName(39) == "P40 - PLK Wrath"
-          && proc.getProgramName(40) == "P41 - ANALOG BASS"
+          && proc.getProgramName(40) == "P41 - Factory ROM"
           && proc.getProgramName(99) == "Prn - Random Generator"
           && OpenAmPulseProcessor::hardwareProgramName(0) == "P01 - USER RAM",
           "Program names map 0..39 to Alan M Bank A while hardwareProgramName preserves USER RAM");
+    bool neutralRomNames = true;
+    for (int p = 40; p < 99; ++p)
+        neutralRomNames = neutralRomNames && proc.getProgramName(p) == "P" + juce::String(p + 1) + " - Factory ROM";
+    check(neutralRomNames, "Host program names list P41..P99 as Factory ROM");
     {
         juce::String toolbarPatchText;
         std::function<void(juce::Component&)> findPatchBtn = [&](juce::Component& c) {
@@ -1215,7 +1219,7 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         const auto* factRec = navProc.patchManager().findByUri("factory_rom::41");
         check(alanRec != nullptr && alanRec->name == "BA AlwaysMono", "PatchBankManager exposes alan_m_bank_a::01");
         check(userRec != nullptr && userRec->name == "P01 - USER RAM", "hw_user_ram::01 keeps USER RAM label");
-        check(factRec != nullptr && factRec->name == "P41 - ANALOG BASS", "factory_rom::41 remains accessible");
+        check(factRec != nullptr && factRec->name == "P41 - Factory ROM", "factory_rom::41 remains accessible");
 
         navProc.stepPatch(-1);
         check(navProc.activeBundledSlot() == 39 && navProc.getActivePatchDisplayName() == "P40 - PLK Wrath",
@@ -1236,7 +1240,7 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
 
         if (factRec != nullptr)
             check(navProc.loadPatchRecord(*factRec), "loadPatchRecord loads factory_rom::41");
-        check(navProc.activeBundledSlot() == -1 && navProc.getActivePatchDisplayName() == "P41 - ANALOG BASS",
+        check(navProc.activeBundledSlot() == -1 && navProc.getActivePatchDisplayName() == "P41 - Factory ROM",
               "Loading factory_rom::41 clears activeBundledSlot and shows P41");
         navProc.stepPatch(-1);
         check(navProc.activeBundledSlot() == -1 && navProc.getActivePatchDisplayName() == "P40 - USER RAM",
@@ -1273,7 +1277,7 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         restoredProc.setStateInformation(preChangeV2.getData(), int(preChangeV2.getSize()));
         pumpProc(restoredProc, 12);
         check(restoredProc.activeBundledSlot() == -1
-                  && restoredProc.getActivePatchDisplayName() == "P41 - ANALOG BASS",
+                  && restoredProc.getActivePatchDisplayName() == "P41 - Factory ROM",
               "Pre-change v2 state without activeBundledSlot overrides startup back to hardware P41");
 
         if (preXml != nullptr) {
