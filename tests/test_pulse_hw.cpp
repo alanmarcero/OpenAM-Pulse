@@ -385,8 +385,8 @@ int main() {
         }
         return *candidates.begin();
     };
-    testRomFullAudioAndFeatures(resolveRom({ "roms/pulse_v201.bin", "roms/pulse.bin", "roms/Waldorf Pulse v201.bin" }), "Pulse v2.01", true);
-    testRomFullAudioAndFeatures(resolveRom({ "roms/pulse_plus_v201.bin", "roms/pulse_plus.bin", "roms/Waldorf Pulse Plus v201.bin" }), "Pulse+ v2.01", true);
+    testRomFullAudioAndFeatures(resolveRom({ "roms/pulse_v201.bin", "roms/pulse.bin" }), "Pulse v2.01", true);
+    testRomFullAudioAndFeatures(resolveRom({ "roms/pulse_plus_v201.bin", "roms/pulse_plus.bin" }), "Pulse+ v2.01", true);
     if (gFails == 0) {
         std::printf("\nALL END-TO-END DUAL-68HC11E1 + ANALOG AUDIO HARDWARE TESTS PASSED!\n");
         return 0;

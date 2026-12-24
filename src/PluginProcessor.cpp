@@ -319,8 +319,8 @@ void OpenAmPulseProcessor::discoverRoms() {
         devRoms
     };
 
-    const char* pulseNames[] = { "pulse_v201.bin", "pulse.bin", "Waldorf Pulse v201.bin", "waldorf_pulse_v201.bin" };
-    const char* plusNames[]  = { "pulse_plus_v201.bin", "pulse_plus.bin", "Waldorf Pulse Plus v201.bin", "waldorf_pulse_plus_v201.bin" };
+    const char* pulseNames[] = { "pulse_v201.bin", "pulse.bin" };
+    const char* plusNames[]  = { "pulse_plus_v201.bin", "pulse_plus.bin" };
 
     for (const auto& dir : searchDirs) {
         if (pulseRomBytes_.empty()) {
