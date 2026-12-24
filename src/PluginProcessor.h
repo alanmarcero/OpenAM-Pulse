@@ -245,6 +245,7 @@ private:
     void applyParamToHardwareLocked(pulseparams::ParamId id, int rawValue);
     void replayEditBufferToHardwareLocked();
     void sendHardwareSyncRequestsLocked();
+    void releaseHeldNotesLocked();
     void mirrorIncomingMidiLocked(const uint8_t* data, size_t len);
     void syncDirtyApvtsToMirrorLocked();
     void processUiCommandsLocked();
