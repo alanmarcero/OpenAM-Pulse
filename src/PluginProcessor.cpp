@@ -994,7 +994,12 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     const int numSamples = buffer.getNumSamples();
     const int numOutCh = getTotalNumOutputChannels();
     const int numInCh = getTotalNumInputChannels();
-    if (numSamples <= 0 || numOutCh <= 0) return;
+    if (numSamples <= 0 || numOutCh <= 0) {
+        // Keep MIDI from a zero-sample VST3 call for the next block.
+        deferredMidi_.addEvents(midiMessages, 0, -1, 0);
+        midiMessages.clear();
+        return;
+    }
 
     std::unique_lock<std::mutex> lock(hwMutex_, std::try_to_lock);
     if (!lock.owns_lock()) {
