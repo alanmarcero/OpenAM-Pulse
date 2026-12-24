@@ -1189,6 +1189,16 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
             std::printf("Stuck notes: tail peak after a note-off during host bypass %.6f\n", bypassTail);
             check(bypassTail < 1.0e-4f, "A note-off sent during host bypass releases the note");
 
+            // A VST3 host can send MIDI in a zero-sample call.
+            render(60, -1);
+            juce::AudioBuffer<float> emptyBuf(2, 0);
+            juce::MidiBuffer zeroOff;
+            zeroOff.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+            sp.processBlock(emptyBuf, zeroOff);
+            const float zeroBlockTail = releaseTailPeak();
+            std::printf("Stuck notes: tail peak after a note-off in a zero-sample block %.6f\n", zeroBlockTail);
+            check(zeroBlockTail < 1.0e-4f, "A note-off in a zero-sample block releases the note");
+
             juce::MidiBuffer pedalMidi;
             pedalMidi.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
             pedalMidi.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 10);
