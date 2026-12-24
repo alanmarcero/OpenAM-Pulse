@@ -866,6 +866,22 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
                   "Concurrent host automation write during knob drag keeps gestures balanced 1:1");
         }
     }
+    {
+        GestureRecorder gestures(proc);
+        const juce::ModifierKeys altClick(juce::ModifierKeys::altModifier | juce::ModifierKeys::leftButtonModifier);
+        const auto cutPt = ed->panel().editorDeck().getControlRect(pulseparams::ParamId::Cutoff).getCentre();
+        const auto masterPt = ed->panel().getMasterKnobRect().getCentre();
+        for (const auto pt : { cutPt, masterPt }) {
+            ed->panel().mouseDown(makeMouse(pt, altClick, pt));
+            ed->panel().mouseDrag(makeMouse(pt.translated(0.0f, -40.0f), altClick, pt));
+            ed->panel().mouseUp(makeMouse(pt.translated(0.0f, -40.0f), altClick, pt));
+        }
+        juce::PopupMenu::dismissAllActiveMenus();
+        const int cutBegins = gestures.begins[paramIndexOf("cutoff")];
+        const int masterBegins = gestures.begins[paramIndexOf("master_gain")];
+        std::printf("Alt-click gestures: deck Cutoff %d, master knob %d\n", cutBegins, masterBegins);
+        check(cutBegins == 0 && masterBegins == 0, "Alt-click opens the menu instead of dragging a knob");
+    }
 
     // 4. Round-trip EVERY SINGLE ONE of the 72 parameters through uiSetParam + processBlock + snapshot + APVTS
     for (size_t i = 0; i < pulseparams::kParamCount; ++i) {
