@@ -87,8 +87,8 @@ static constexpr MatrixCellMeta kMatrix[6][6] = {
         { "ARP TMP",  "ARP CLK",  "Tempo",           "Clock" },
         { "ARP MODE", "ARP MODE", "Mode",            nullptr },
         { "PBEND",    "PBEND",    "Pitchbend Scale", nullptr },
-        { "GLB SEL",  "GLB SEL",  "Select",          nullptr },
-        { "GLB VAL",  "GLB VAL",  "Value",           nullptr }
+        { "GLB TUNE", "CTRL X",   "Mastertune",      "Ctrl X" },
+        { "MIDI CH",  "DEV ID",   "MIDI Channel",    "ID" }
     },
     // Row 5: VCF / VCA
     {
@@ -100,6 +100,16 @@ static constexpr MatrixCellMeta kMatrix[6][6] = {
         { "PAN",      "PAN",      "Panning",    nullptr }
     }
 };
+
+// The Pulse+ firmware turns GLB knobs 5 and 6 into Select and Value (manual p.48).
+static constexpr MatrixCellMeta kPlusGlobalCells[2] = {
+    { "GLB SEL", "GLB SEL", "Select", nullptr },
+    { "GLB VAL", "GLB VAL", "Value",  nullptr }
+};
+
+const MatrixCellMeta& matrixCellMeta(int row, int col, bool usingPulsePlus) {
+    return (usingPulsePlus && row == 4 && col >= 4) ? kPlusGlobalCells[col - 4] : kMatrix[row][col];
+}
 
 static constexpr const char* kModSourcesLeft[7] = {
     "0 off",
@@ -536,7 +546,7 @@ juce::Rectangle<float> PulsePanel::getKeyboardRect() const {
 }
 
 bool PulsePanel::cellHasPage2(int row, int col) const {
-    const auto& m = kMatrix[row][col];
+    const auto& m = matrixCellMeta(row, col, snap_.usingPulsePlus);
     if (row == 1 && col == 4) return snap_.usingPulsePlus;
     if (row == 2) return true; // ENV1 / ENV2
     return m.p2Silk != nullptr;
@@ -546,7 +556,7 @@ PulsePanel::UpperKnobInfo PulsePanel::getUpperKnobInfo(int row, int col, bool pa
     UpperKnobInfo info;
     const int r = std::clamp(row, 0, 5);
     const int c = std::clamp(col, 0, 5);
-    const auto& meta = kMatrix[r][c];
+    const auto& meta = matrixCellMeta(r, c, snap_.usingPulsePlus);
     const bool hideExt = (r == 1 && c == 4 && page2 && !snap_.usingPulsePlus);
     info.label = (page2 && !hideExt) ? meta.p2Short : meta.p1Short;
 
@@ -1412,7 +1422,7 @@ void PulsePanel::drawParameterMatrix(juce::Graphics& g) const {
         const bool isAct = (row == activeRow);
         for (int i = 0; i < cCount; ++i) {
             const int col = cStart + i;
-            const auto& m = kMatrix[row][col];
+            const auto& m = matrixCellMeta(row, col, snap_.usingPulsePlus);
             const char* p2 = m.p2Silk;
             if (row == 1 && col == 4 && !snap_.usingPulsePlus) p2 = nullptr;
             const juce::Rectangle<float> lr(spanX + float(i) * cellW + 5.0f, rr.getY(), cellW - 6.0f, rr.getHeight());
