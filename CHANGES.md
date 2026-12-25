@@ -1,5 +1,14 @@
 # OpenAM-Pulse changes
 
+## 1.3.4
+- Modulation source 5 reads "LFO 2 * Env 1" on the panel chart, in value text and in menus, as the manual and the firmware give it (it read Env 2).
+- With the Pulse firmware, GLB knobs 5 and 6 are labelled Mastertune / Ctrl X and MIDI Channel / ID, and they show, automate and open the menu for those globals. The Pulse+ keeps Select / Value.
+- The glide parameter is named "Portamento Time" in hosts and in the hover bar (it read "Glide Rate"; a higher value glides longer). Automation and saved sessions are unchanged.
+- LFO 2 Delay at 0 reads OFF, as the hardware display shows it.
+- With the Pulse+ firmware, the MOD Select knob shows its fifth unit as CV2, and knobs 4 and 5 then set the CV 2 output source and amount (they changed Mod 1).
+- The README says a knob double-click resets it to its default, and its images show the new chart and GLB labels.
+- Right-click and Alt-click on a toolbar button or the master volume do nothing. Before, they ran the button, moved the volume to the pointer or reset it to 0 dB.
+
 ## 1.3.3
 - A note-off that the host sends in an empty (zero-sample) block now ends the note.
 - OSC 1 at its lowest pitches no longer drops out for part of each cycle.
