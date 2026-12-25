@@ -241,6 +241,10 @@ static void testDiffRamSyncAndMatrixMap() {
     CHECK(matrixCellParam(1, 4, true, true, 0) == ParamId::ExtInLevel, "Row 1 Col 4 P2 on Pulse+ == ExtInLevel");
     CHECK(matrixCellParam(3, 2, false, false, 2) == ParamId::Count, "Row 3 Col 2 == Mod Unit utility selector");
     CHECK(matrixCellParam(3, 4, false, false, 2) == ParamId::Mod3Amount, "Row 3 Col 4 slot 2 == Mod3Amount");
+    // The v2.01 Pulse+ firmware adds Select unit C-2 for the CV 2 output.
+    CHECK(matrixCellParam(3, 3, false, true, 4) == ParamId::Cv2Source, "Pulse+ unit C-2 Col 3 == CV 2 Source");
+    CHECK(matrixCellParam(3, 4, false, true, 4) == ParamId::Cv2Amount, "Pulse+ unit C-2 Col 4 == CV 2 Amount");
+    CHECK(matrixCellParam(3, 5, false, true, 4) == ParamId::Count, "Pulse+ unit C-2 Col 5 has a fixed destination");
     CHECK(matrixCellParam(4, 1, true, false, 0) == ParamId::ArpClock, "Row 4 Col 1 P2 == ArpClock");
     CHECK(matrixCellParam(4, 3, false, false, 0) == ParamId::PitchbendScale, "Row 4 Col 3 == PitchbendScale");
     // Manual p.38: on the Pulse, GLB knobs 5 and 6 are Mastertune / Control X and MIDI Channel / ID.

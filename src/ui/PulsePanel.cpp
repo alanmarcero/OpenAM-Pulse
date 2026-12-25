@@ -560,7 +560,8 @@ PulsePanel::UpperKnobInfo PulsePanel::getUpperKnobInfo(int row, int col, bool pa
     const bool hideExt = (r == 1 && c == 4 && page2 && !snap_.usingPulsePlus);
     info.label = (page2 && !hideExt) ? meta.p2Short : meta.p1Short;
 
-    const int modSlot = int(snap_.hw.patchRam[0x4E]) & 3;
+    const int maxModSlot = snap_.usingPulsePlus ? 4 : 3;
+    const int modSlot = std::min(int(snap_.hw.patchRam[0x4E]), maxModSlot);
     info.paramId = pulseparams::matrixCellParam(r, c, page2, snap_.usingPulsePlus, modSlot);
     if (info.paramId != pulseparams::ParamId::Count) {
         const auto& s = pulseparams::spec(info.paramId);
@@ -573,14 +574,14 @@ PulsePanel::UpperKnobInfo PulsePanel::getUpperKnobInfo(int row, int col, bool pa
 
     if (r == 3 && c == 2) {
         info.rawVal = modSlot;
-        info.norm01 = float(modSlot) / 3.0f;
-        info.valueStr = "M" + juce::String(modSlot + 1);
+        info.norm01 = float(modSlot) / float(maxModSlot);
+        info.valueStr = modSlot == 4 ? juce::String("CV2") : "M" + juce::String(modSlot + 1);
         return info;
     }
 
     info.rawVal = int(snap_.pots[size_t(c)] >> 1);
     info.norm01 = float(snap_.pots[size_t(c)]) / 255.0f;
-    info.valueStr = juce::String(info.rawVal);
+    info.valueStr = (r == 3 && c == 5 && modSlot == 4) ? juce::String("CV2") : juce::String(info.rawVal);
     return info;
 }
 

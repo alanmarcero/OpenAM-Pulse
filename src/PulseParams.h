@@ -522,6 +522,11 @@ inline ParamId matrixCellParam(int row, int col, bool page2, bool usingPulsePlus
         return ParamId::Osc2Level;
     }
     if (row == 3 && col >= 3 && col <= 5) {
+        // The fifth Pulse+ Select unit (C-2) sets the CV 2 output. Its destination is fixed.
+        if (usingPulsePlus && modSlot == 4) {
+            static constexpr ParamId kCv2[3] = { ParamId::Cv2Source, ParamId::Cv2Amount, ParamId::Count };
+            return kCv2[col - 3];
+        }
         const int slot = modSlot & 3;
         static constexpr ParamId kMod[4][3] = {
             { ParamId::Mod1Source, ParamId::Mod1Amount, ParamId::Mod1Dest },
