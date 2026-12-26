@@ -100,9 +100,32 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAmPulseProcessor::create
     for (const auto& s : pulseparams::allParams()) {
         auto p = std::make_unique<juce::AudioParameterInt>(
             juce::ParameterID{ s.apvtsId, 1 }, s.fullName, s.minVal, s.maxVal, s.defaultVal,
-            juce::AudioParameterIntAttributes().withStringFromValueFunction([s](int v, int) {
-                return pulseparams::formatValue(s, v);
-            }));
+            juce::AudioParameterIntAttributes()
+                .withStringFromValueFunction([s](int v, int) {
+                    return pulseparams::formatValue(s, v);
+                })
+                .withValueFromStringFunction([s](const juce::String& text) {
+                    const auto typed = text.trim();
+                    const auto plusTyped = (typed.isNotEmpty() && typed[0] >= '1' && typed[0] <= '9')
+                                               ? ("+" + typed)
+                                               : juce::String{};
+                    for (int v = s.minVal; v <= s.maxVal; ++v) {
+                        const juce::String fmt(pulseparams::formatValue(s, v));
+                        if (fmt.equalsIgnoreCase(typed) || (plusTyped.isNotEmpty() && fmt.equalsIgnoreCase(plusTyped)))
+                            return v;
+                        if (juce::String(pulseparams::formatOption(s, v)).equalsIgnoreCase(typed))
+                            return v;
+                    }
+                    if (s.fmt == pulseparams::ParamFormat::PanLR) {
+                        if (typed.startsWithIgnoreCase("L"))
+                            return pulseparams::clampParam(s, 64 - typed.substring(1).trim().getIntValue());
+                        if (typed.startsWithIgnoreCase("R"))
+                            return pulseparams::clampParam(s, 64 + typed.substring(1).trim().getIntValue());
+                    }
+                    if (s.bipolar)
+                        return pulseparams::clampParam(s, 64 + typed.removeCharacters("+").getIntValue());
+                    return pulseparams::clampParam(s, typed.getIntValue());
+                }));
         const int idx = static_cast<int>(s.id);
         if (idx < 18)      oscGrp->addChild(std::move(p));
         else if (idx < 28) fltGrp->addChild(std::move(p));
@@ -113,9 +136,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAmPulseProcessor::create
     fltGrp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ "master_gain", 1 }, "Master Output",
         juce::NormalisableRange<float>(0.0f, 1.5f, 0.001f), 0.90f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) {
-            return juce::String(juce::roundToInt(v * 100.0f)) + "%";
-        })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) {
+                return juce::String(juce::roundToInt(v * 100.0f)) + "%";
+            })
+            .withValueFromStringFunction([](const juce::String& text) {
+                return text.trim().getFloatValue() * 0.01f;
+            })));
 
     layout.add(std::move(oscGrp));
     layout.add(std::move(fltGrp));

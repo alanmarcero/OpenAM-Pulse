@@ -810,7 +810,7 @@ void PulsePanel::drawTopHeaderBar(juce::Graphics& g) const {
     }
 
     // Utility Action Buttons
-    static constexpr const char* kBtnLabels[5] = { "LOAD ROM", "LOAD .SYX", "SAVE .SYX", "Prn", "REBOOT" };
+    static constexpr const char* kBtnLabels[5] = { "LOAD ROM", "LOAD .SYX", "SAVE .SYX", "P.rn", "REBOOT" };
     for (int i = 0; i < 5; ++i) {
         const auto r = getTopBtnRect(i);
         const bool isRnd = (i == 3);
@@ -2256,6 +2256,7 @@ void PulsePanel::openEditorParamMenu(int slotIdx) {
     const int minV = s.minVal;
     juce::Component::SafePointer<PulsePanel> safeThis(this);
     auto opts = juce::PopupMenu::Options()
+                    .withTargetComponent(this)
                     .withTargetScreenArea(logicalToScreenRect(slot.bounds))
                     .withDeletionCheck(*this);
     menu.showMenuAsync(opts, [safeThis, paramId, minV, isDiscrete, pid](int res) {
@@ -2295,11 +2296,12 @@ void PulsePanel::showPatchBrowserMenu() {
     menu.addSubMenu("Factory ROM (P41 - P70)", romSub1);
     menu.addSubMenu("Factory ROM (P71 - P99)", romSub2);
     menu.addSeparator();
-    menu.addItem(100, "Prn - Pulse Random Patch Generator", true, bundledSlot < 0 && snap_.hw.program == 99);
+    menu.addItem(100, "P.rn - Pulse Random Patch Generator", true, bundledSlot < 0 && snap_.hw.program == 99);
 
     ++openMenuCount_;
     juce::Component::SafePointer<PulsePanel> safeThis(this);
     auto opts = juce::PopupMenu::Options()
+                    .withTargetComponent(this)
                     .withTargetScreenArea(logicalToScreenRect(getPatchBannerRect()))
                     .withDeletionCheck(*this);
     menu.showMenuAsync(opts, [safeThis](int res) {
@@ -2365,6 +2367,9 @@ void PulsePanel::mouseMove(const juce::MouseEvent& e) {
     const int prevSlot = hoverEditorSlot_;
     const bool prevDisp = hoverDisplay_;
     const bool prevBanner = hoverPatchBanner_;
+    const bool prevMaster = hoverMasterKnob_;
+    const bool prevPitch = hoverPitchWheel_;
+    const bool prevMod = hoverModWheel_;
 
     hoverTopBtn_ = -1;
     hoverFwPill_ = -1;
@@ -2377,6 +2382,9 @@ void PulsePanel::mouseMove(const juce::MouseEvent& e) {
     hoverEditorSlot_ = editorExpanded_ ? editorDeck_.hitTestParam(lp) : -1;
     hoverDisplay_ = getDisplayWindowRect().contains(lp);
     hoverPatchBanner_ = getPatchBannerRect().contains(lp);
+    hoverMasterKnob_ = getMasterKnobRect().expanded(5.0f).contains(lp);
+    hoverPitchWheel_ = getPitchWheelRect().contains(lp);
+    hoverModWheel_ = getModWheelRect().contains(lp);
 
     hoverFwPill_ = getFwPillRect(false).contains(lp) ? 0
                  : (getFwPillRect(true).contains(lp) ? 1 : -1);
@@ -2400,46 +2408,106 @@ void PulsePanel::mouseMove(const juce::MouseEvent& e) {
         || (hoverHwBtn_ != prevHw) || (hoverPot_ != prevPot)
         || (hoverMatrixRow_ != prevMR) || (hoverMatrixCol_ != prevMC)
         || (hoverEditorSlot_ != prevSlot) || (hoverDisplay_ != prevDisp)
-        || (hoverPatchBanner_ != prevBanner);
+        || (hoverPatchBanner_ != prevBanner) || (hoverMasterKnob_ != prevMaster)
+        || (hoverPitchWheel_ != prevPitch) || (hoverModWheel_ != prevMod);
     if (changed) {
-        if (onHoverInfo) {
-            if (hoverEditorSlot_ >= 0 && hoverEditorSlot_ < int(editorDeck_.controlSlots().size())) {
-                const auto& slot = editorDeck_.controlSlots()[size_t(hoverEditorSlot_)];
-                const auto& s = pulseparams::spec(slot.id);
-                const int val = snap_.getParamValue(slot.id);
-                onHoverInfo(s.fullName, pulseparams::formatValue(s, val),
-                            proc_.midiCc().assignment(s.apvtsId),
-                            proc_.midiCc().isLocked(s.apvtsId),
-                            proc_.midiCc().isLearning(s.apvtsId),
-                            "Drag / scroll / right-click for CC & value");
-            } else if (hoverPot_ >= 0) {
-                const int actRow = std::clamp<int>(snap_.hw.activeRow, 0, 5);
-                const auto info = getUpperKnobInfo(actRow, hoverPot_, snap_.hw.shiftPage2);
-                if (info.paramId != pulseparams::ParamId::Count) {
-                    const auto& s = pulseparams::spec(info.paramId);
-                    onHoverInfo(s.fullName, info.valueStr,
-                                proc_.midiCc().assignment(s.apvtsId),
-                                proc_.midiCc().isLocked(s.apvtsId),
-                                proc_.midiCc().isLearning(s.apvtsId),
-                                "Drag or scroll; double-click to reset");
-                } else {
-                    onHoverInfo(info.label, info.valueStr, -1, false, false, "Matrix utility selector");
-                }
-            } else if (getMasterKnobRect().expanded(5.0f).contains(lp)) {
-                onHoverInfo("Master Volume", juce::String(int(std::lround(snap_.masterGain * 100.0f))) + "%",
-                            proc_.midiCc().assignment("master_gain"),
-                            proc_.midiCc().isLocked("master_gain"),
-                            proc_.midiCc().isLearning("master_gain"),
-                            "Analog output gain (double-click to reset)");
-            } else if (hoverHwBtn_ >= 0) {
-                static constexpr const char* kHwNames[4] = { "DOWN", "UP", "MODE", "SHIFT" };
-                onHoverInfo(kHwNames[hoverHwBtn_], "", -1, false, false, "Front-panel hardware switch");
-            } else if (hoverDisplay_ || hoverPatchBanner_) {
-                onHoverInfo("Program Display", proc_.getActivePatchDisplayName(), -1, false, false,
-                            "Click for patch menu; scroll to step patches");
-            } else {
-                onHoverInfo({}, {}, -1, false, false, {});
+        auto emitHover = [this](const juce::String& name, const juce::String& val,
+                                int cc, bool locked, bool learning, const juce::String& desc) {
+            if (onHoverInfo)
+                onHoverInfo(name, val, cc, locked, learning, desc);
+            if (name.isEmpty()) {
+                setTooltip({});
+                return;
             }
+            juce::String tip = name;
+            if (val.isNotEmpty()) tip += ": " + val;
+            if (cc >= 0) tip += " [CC " + juce::String(cc) + "]";
+            if (desc.isNotEmpty()) tip += " — " + desc;
+            setTooltip(tip);
+        };
+
+        if (hoverEditorSlot_ >= 0 && hoverEditorSlot_ < int(editorDeck_.controlSlots().size())) {
+            const auto& slot = editorDeck_.controlSlots()[size_t(hoverEditorSlot_)];
+            const auto& s = pulseparams::spec(slot.id);
+            const int val = snap_.getParamValue(slot.id);
+            const int cc = proc_.midiCc().assignment(s.apvtsId) >= 0
+                               ? proc_.midiCc().assignment(s.apvtsId)
+                               : (s.cc != pulseparams::kNoCc ? int(s.cc) : -1);
+            emitHover(s.fullName, pulseparams::formatValue(s, val), cc,
+                      proc_.midiCc().isLocked(s.apvtsId),
+                      proc_.midiCc().isLearning(s.apvtsId),
+                      "Drag / scroll / right-click for Lock, CC & Value");
+        } else if (hoverPot_ >= 0) {
+            const int actRow = std::clamp<int>(snap_.hw.activeRow, 0, 5);
+            const auto info = getUpperKnobInfo(actRow, hoverPot_, snap_.hw.shiftPage2);
+            if (info.paramId != pulseparams::ParamId::Count) {
+                const auto& s = pulseparams::spec(info.paramId);
+                const int cc = proc_.midiCc().assignment(s.apvtsId) >= 0
+                                   ? proc_.midiCc().assignment(s.apvtsId)
+                                   : (s.cc != pulseparams::kNoCc ? int(s.cc) : -1);
+                emitHover(s.fullName, info.valueStr, cc,
+                          proc_.midiCc().isLocked(s.apvtsId),
+                          proc_.midiCc().isLearning(s.apvtsId),
+                          "Drag or scroll; double-click to reset; right-click for Lock / CC / Value");
+            } else {
+                emitHover(info.label, info.valueStr, -1, false, false, "Matrix utility selector");
+            }
+        } else if (hoverMasterKnob_) {
+            emitHover("Master Output", juce::String(int(std::lround(snap_.masterGain * 100.0f))) + "%",
+                      proc_.midiCc().assignment("master_gain"),
+                      proc_.midiCc().isLocked("master_gain"),
+                      proc_.midiCc().isLearning("master_gain"),
+                      "Analog output gain (double-click to reset; right-click for Lock / CC / Value)");
+        } else if (hoverTopBtn_ >= 0) {
+            static constexpr const char* kTopNames[5] = {
+                "LOAD ROM", "LOAD .SYX", "SAVE .SYX", "P.rn", "REBOOT"
+            };
+            static constexpr const char* kTopDescs[5] = {
+                "Load Pulse / Pulse+ v2.01 32 KB EPROM (.bin / .rom)",
+                "Import Pulse Single Program or Bank SysEx (.syx)",
+                "Export current Single Program SysEx dump (.syx)",
+                "Select P.rn hardware Random Patch Generator (program 100)",
+                "Cold-reboot the Dual-68HC11E1 hardware emulator"
+            };
+            emitHover(kTopNames[hoverTopBtn_], "", -1, false, false, kTopDescs[hoverTopBtn_]);
+        } else if (hoverFwPill_ >= 0) {
+            emitHover(hoverFwPill_ == 1 ? "PULSE+ 2.01" : "PULSE 2.01",
+                      (hoverFwPill_ == 1) == snap_.usingPulsePlus ? "Active" : "Standby",
+                      -1, false, false, "Switch active v2.01 hardware firmware model");
+        } else if (hoverPatchStep_ >= 0) {
+            emitHover(hoverPatchStep_ == 0 ? "Previous Patch" : "Next Patch",
+                      proc_.getActivePatchDisplayName(), -1, false, false,
+                      hoverPatchStep_ == 0 ? "Step to previous program" : "Step to next program");
+        } else if (hoverEditorToggle_) {
+            emitHover("Full Parameter Editor", editorExpanded_ ? "Expanded" : "Collapsed",
+                      -1, false, false, "Show or hide the 72-parameter editor deck");
+        } else if (hoverHwBtn_ >= 0) {
+            static constexpr const char* kHwNames[4] = { "DOWN / Store", "UP / Compare", "MODE / Dump", "SHIFT" };
+            static constexpr const char* kHwDescs[4] = {
+                "Step program/parameter down (Store in Shift mode)",
+                "Step program/parameter up (Compare in Shift mode)",
+                "Step active matrix row (SysEx Dump in Shift mode)",
+                "Toggle Page 2 (coral) matrix parameters"
+            };
+            emitHover(kHwNames[hoverHwBtn_], "", -1, false, false, kHwDescs[hoverHwBtn_]);
+        } else if (hoverMatrixRow_ >= 0 && hoverMatrixCol_ >= 0) {
+            const auto& m = matrixCellMeta(hoverMatrixRow_, hoverMatrixCol_, snap_.usingPulsePlus);
+            const juce::String label = (m.p2Silk != nullptr && !(hoverMatrixRow_ == 1 && hoverMatrixCol_ == 4 && !snap_.usingPulsePlus))
+                                           ? (juce::String(m.p1Silk) + " / " + m.p2Silk)
+                                           : juce::String(m.p1Silk);
+            emitHover("Matrix Row " + juce::String(hoverMatrixRow_ + 1), label, -1, false, false,
+                      "Click left half for Page 1, right half for Page 2");
+        } else if (hoverPitchWheel_) {
+            emitHover("Pitch Bend Wheel", juce::String(snap_.pitchBend, 2), -1, false, false,
+                      "Drag vertically to bend pitch (releases to center)");
+        } else if (hoverModWheel_) {
+            emitHover("Modulation Wheel", juce::String(int(std::lround(snap_.modWheel * 100.0f))) + "%", 1, false, false,
+                      "Drag vertically to send MIDI CC 1 Modulation");
+        } else if (hoverDisplay_ || hoverPatchBanner_) {
+            emitHover("Program Display", proc_.getActivePatchDisplayName(), -1, false, false,
+                      "Click for patch menu; scroll to step patches");
+        } else {
+            emitHover({}, {}, -1, false, false, {});
         }
         repaint();
     }
@@ -2457,6 +2525,10 @@ void PulsePanel::mouseExit(const juce::MouseEvent&) {
     hoverEditorSlot_ = -1;
     hoverDisplay_ = false;
     hoverPatchBanner_ = false;
+    hoverMasterKnob_ = false;
+    hoverPitchWheel_ = false;
+    hoverModWheel_ = false;
+    setTooltip({});
     if (onHoverInfo) onHoverInfo({}, {}, -1, false, false, {});
     repaint();
 }
@@ -2466,7 +2538,7 @@ void PulsePanel::mouseDown(const juce::MouseEvent& e) {
     const auto lp = toLogical(e.position);
 
     if (getEditorToggleRect().contains(lp)) {
-        if (e.mods.isPopupMenu()) return;
+        if (e.mods.isPopupMenu() || e.mods.isAltDown()) return;
         const bool next = !editorExpanded_;
         setEditorExpanded(next);
         if (onEditorExpandedChanged) onEditorExpandedChanged(next);
@@ -2630,7 +2702,7 @@ void PulsePanel::mouseDown(const juce::MouseEvent& e) {
 }
 
 void PulsePanel::mouseDoubleClick(const juce::MouseEvent& e) {
-    if (e.mods.isPopupMenu()) return;
+    if (e.mods.isPopupMenu() || e.mods.isAltDown()) return;
     const auto lp = toLogical(e.position);
 
     if (editorExpanded_ && lp.y >= PulseEditorDeck::kDeckTopY) {

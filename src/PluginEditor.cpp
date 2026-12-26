@@ -94,7 +94,7 @@ OpenAmPulseEditor::OpenAmPulseEditor(OpenAmPulseProcessor& proc)
             applyAspectAndSize(exp, computeFittedWidth(this, pulseui::PulsePanel::kLogicalW, logH, pulseui::PulsePanel::kLogicalW));
             return;
         }
-        applyAspectAndSize(exp, juce::roundToInt(pulseui::PulsePanel::kLogicalW * std::clamp(factor, 0.55f, 1.5f)));
+        applyAspectAndSize(exp, juce::roundToInt(pulseui::PulsePanel::kLogicalW * std::clamp(factor, 0.55f, 2.0f)));
     };
     cb.onOpenSettings = [this] { toggleExtendedSettingsOverlay(); };
 
@@ -237,6 +237,8 @@ void OpenAmPulseEditor::toggleExtendedSettingsOverlay() {
         applyUiPreferences(next);
     };
     cb.onSaveDefaults = [this]() { processor_.getExtendedSettings().saveDefaults("OpenAM-Pulse"); };
+    cb.onSaveCcProfile = [this](const juce::File& f) { processor_.midiCc().saveProfile(f); };
+    cb.onLoadCcProfile = [this](const juce::File& f) { processor_.midiCc().loadProfile(f); };
     cb.onClose = [this] { settingsDialog_.reset(); repaint(); };
 
     auto romInfo = processor_.buildHardwareRomInfo();
@@ -307,6 +309,7 @@ void OpenAmPulseEditor::timerCallback() {
     const auto& ext = processor_.getExtendedSettings();
     suiteToolbar_->setMasterState(ext.rt.masterVolumeDb, ext.rt.limiterMode, ext.rt.lockMasterSection);
     suiteToolbar_->setPostFxActive(ext.rt.postFx.enabled);
+    suiteToolbar_->setZoomPercent(juce::roundToInt(100.0f * float(getWidth()) / float(pulseui::PulsePanel::kLogicalW)));
     suiteToolbar_->updateTelemetry(s.peakL, s.peakR, s.limiterGrDb, s.clipped, s.hw.gateActive ? 1 : 0, s.cpuLoadPct);
 }
 
@@ -316,7 +319,7 @@ void OpenAmPulseEditor::applyAspectAndSize(bool expanded, int preferredWidth) {
     const double ratio = double(logicalW) / double(logicalH);
     const int minW = 800;
     const int minH = int(std::lround(double(minW) / ratio));
-    const int maxW = 2160;
+    const int maxW = 2880;
     const int maxH = int(std::lround(double(maxW) / ratio));
 
     if (auto* constrainer = getConstrainer())

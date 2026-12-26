@@ -522,16 +522,79 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
                                 &ed->panel(), &ed->panel(), now, toPanelPx(downPos), now, clicks, false);
     };
 
-    // Right-click on EDITOR toggle must NOT collapse; left-click MUST collapse and re-expand
+    // Right-click and Alt-click on EDITOR toggle must NOT collapse; left-click MUST collapse and re-expand
     const auto togPt = ed->panel().getEditorToggleRect().getCentre();
     ed->panel().mouseDown(makeMouse(togPt, juce::ModifierKeys::rightButtonModifier, togPt));
     check(ed->panel().isEditorExpanded(), "Right-click on EDITOR toggle does not collapse");
+    ed->panel().mouseDown(makeMouse(togPt, juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier, togPt));
+    check(ed->panel().isEditorExpanded(), "Alt-click on EDITOR toggle does not collapse");
+    ed->panel().mouseMove(makeMouse({ 976.0f, 23.0f }, juce::ModifierKeys(), { 976.0f, 23.0f }));
+    check(ed->panel().getTooltip().startsWith("P.rn"), "Top random button uses P.rn label and tooltip");
     ed->panel().mouseDown(makeMouse(togPt, juce::ModifierKeys::leftButtonModifier, togPt));
     check(!ed->panel().isEditorExpanded(), "Left-click on EDITOR toggle collapses panel");
     ed->panel().mouseDown(makeMouse(togPt, juce::ModifierKeys::leftButtonModifier, togPt));
     check(ed->panel().isEditorExpanded(), "Second left-click on EDITOR toggle re-expands panel");
     ed->setSize(pulseui::PulsePanel::kLogicalW, pulseui::PulsePanel::kExpandedH);
     ed->resized();
+
+    // Verify formatted text parsing (ATC1-c11), bipolar center Value submenu (VA-c11), and overlay button menu-click guards
+    {
+        auto* mg = proc.apvts().getParameter("master_gain");
+        auto* semi = proc.apvts().getParameter("osc1_semi");
+        auto* pan = proc.apvts().getParameter("pan");
+        check(mg != nullptr && std::fabs(mg->convertFrom0to1(mg->getValueForText("90%")) - 0.90f) < 0.01f
+                  && std::fabs(mg->convertFrom0to1(mg->getValueForText("0")) - 0.0f) < 0.001f,
+              "master_gain parses formatted percentage text accurately");
+        check(semi != nullptr && juce::roundToInt(semi->convertFrom0to1(semi->getValueForText("0"))) == 64
+                  && juce::roundToInt(semi->convertFrom0to1(semi->getValueForText("12"))) == 76
+                  && juce::roundToInt(semi->convertFrom0to1(semi->getValueForText("-12"))) == 52,
+              "Bipolar osc1_semi parses signed and unsigned formatted values");
+        check(pan != nullptr && juce::roundToInt(pan->convertFrom0to1(pan->getValueForText("C"))) == 64
+                  && juce::roundToInt(pan->convertFrom0to1(pan->getValueForText("L12"))) == 52
+                  && juce::roundToInt(pan->convertFrom0to1(pan->getValueForText("R14"))) == 78,
+              "Panning parses C / L / R formatted strings");
+
+        juce::PopupMenu valMenu;
+        std::vector<float> vals;
+        proc.midiCc().addValueMenuItems(valMenu, "env1_amt", vals);
+        bool hasZeroCenter = false;
+        for (juce::PopupMenu::MenuItemIterator it(valMenu); it.next();)
+            if (it.getItem().text == "0") hasZeroCenter = true;
+        check(hasZeroCenter, "Bipolar 0..127 Value submenu includes center 0 (64)");
+
+        ed->setBrowserOverlayVisible(true);
+        juce::Component* browserClose = nullptr;
+        for (auto* c : ed->getChildren())
+            for (auto* sub : c->getChildren())
+                if (auto* tb = dynamic_cast<juce::TextButton*>(sub); tb != nullptr && tb->getButtonText() == "Close")
+                    browserClose = tb;
+        check(browserClose != nullptr, "PatchBrowser Close button found");
+        if (browserClose != nullptr) {
+            juce::Component::SafePointer<juce::Component> safeClose(browserClose);
+            const auto now = juce::Time::getCurrentTime();
+            for (const auto mod : { juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),
+                                    juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier) }) {
+                if (safeClose == nullptr) break;
+                safeClose->mouseDown({ juce::Desktop::getInstance().getMainMouseSource(), { 8.0f, 8.0f }, mod,
+                                       1.0f, 0.0f, 0.0f, 0.0f, 0.0f, safeClose, safeClose, now, { 8.0f, 8.0f }, now, 1, false });
+                safeClose->mouseDrag({ juce::Desktop::getInstance().getMainMouseSource(), { 10.0f, 9.0f }, mod,
+                                       1.0f, 0.0f, 0.0f, 0.0f, 0.0f, safeClose, safeClose, now, { 8.0f, 8.0f }, now, 1, false });
+                safeClose->mouseUp({ juce::Desktop::getInstance().getMainMouseSource(), { 10.0f, 9.0f }, mod,
+                                     1.0f, 0.0f, 0.0f, 0.0f, 0.0f, safeClose, safeClose, now, { 8.0f, 8.0f }, now, 1, false });
+            }
+            const bool stayedOpen = (safeClose != nullptr && safeClose->isVisible());
+            if (safeClose != nullptr) {
+                const juce::ModifierKeys leftMod(juce::ModifierKeys::leftButtonModifier);
+                safeClose->mouseDown({ juce::Desktop::getInstance().getMainMouseSource(), { 8.0f, 8.0f }, leftMod,
+                                       1.0f, 0.0f, 0.0f, 0.0f, 0.0f, safeClose, safeClose, now, { 8.0f, 8.0f }, now, 1, false });
+                safeClose->mouseUp({ juce::Desktop::getInstance().getMainMouseSource(), { 8.0f, 8.0f }, leftMod,
+                                     1.0f, 0.0f, 0.0f, 0.0f, 0.0f, safeClose, safeClose, now, { 8.0f, 8.0f }, now, 1, false });
+            }
+            check(stayedOpen && (safeClose == nullptr || !safeClose->isVisible()),
+                  "Right-click and Alt-click + 2px drag on PatchBrowser Close do not fire onClick");
+        }
+        ed->setBrowserOverlayVisible(false);
+    }
 
     // Drag Cutoff knob up, verify value rises and host automation gesture is strictly balanced
     juce::AudioBuffer<float> buf(2, 256);

@@ -13,7 +13,9 @@ namespace pulseui {
 // Authentic 1995 Pulse / Pulse+ 2U Nextel faceplate paired with a
 // recessed analog telemetry strip, Pulse-styled performance deck, and an
 // additive 72-parameter Full Parameter Editor deck underneath.
-class PulsePanel : public juce::Component, private juce::Timer {
+class PulsePanel : public juce::Component,
+                   public juce::SettableTooltipClient,
+                   private juce::Timer {
 public:
     static constexpr int kLogicalW = 1440;
     static constexpr int kCompactH = 810;
@@ -78,7 +80,7 @@ private:
     juce::Rectangle<float> getFwPillRect(bool isPlus) const;
     juce::Rectangle<float> getPatchBannerRect() const;
     juce::Rectangle<float> getPatchStepRect(bool next) const;
-    juce::Rectangle<float> getTopBtnRect(int idx) const; // 0=LOAD ROM, 1=LOAD .SYX, 2=SAVE .SYX, 3=Prn, 4=REBOOT
+    juce::Rectangle<float> getTopBtnRect(int idx) const; // 0=LOAD ROM, 1=LOAD .SYX, 2=SAVE .SYX, 3=P.rn, 4=REBOOT
     juce::Rectangle<float> getDisplayWindowRect() const;
     juce::Rectangle<float> getHwButtonRect(int idx) const; // 0=DOWN, 1=UP, 2=MODE, 3=SHIFT
     juce::Point<float> getRowLedCenter(int row) const;
@@ -163,6 +165,9 @@ private:
     int hoverEditorSlot_ = -1;
     bool hoverDisplay_ = false;
     bool hoverPatchBanner_ = false;
+    bool hoverMasterKnob_ = false;
+    bool hoverPitchWheel_ = false;
+    bool hoverModWheel_ = false;
 
     int openMenuCount_ = 0;
     bool isDestroying_ = false;
