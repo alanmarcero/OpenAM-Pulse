@@ -1,5 +1,10 @@
 # OpenAM-Pulse changes
 
+## 1.3.5
+- Updated the random-program toolbar button label to `P.rn`, added faceplate hover tooltips, widened the `A>B` button, and refreshed preview screenshots with active output metering.
+- Direct value entry pre-fills and parses formatted parameter text, popup menus anchor to their target controls, and resetting to default clears active MIDI CC overrides.
+- Guarded QWERTY capture during text entry and overlays, released off-keybed glissando drags cleanly, and hardened async dialog lifetimes.
+
 ## 1.3.4
 - Modulation source 5 reads "LFO 2 * Env 1" on the panel chart, in value text and in menus, as the manual and the firmware give it (it read Env 2).
 - With the Pulse firmware, GLB knobs 5 and 6 are labelled Mastertune / Ctrl X and MIDI Channel / ID, and they show, automate and open the menu for those globals. The Pulse+ keeps Select / Value.
