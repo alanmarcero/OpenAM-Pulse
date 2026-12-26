@@ -2277,7 +2277,9 @@ void PulsePanel::openEditorParamMenu(int slotIdx) {
             return;
         }
         const int chosen = isDiscrete ? (minV + res - 1) : (res - 1000);
-        if (chosen == safeThis->snap_.getParamValue(paramId)) return;
+        if (chosen == safeThis->snap_.getParamValue(paramId)
+            && std::abs(safeThis->proc_.midiCc().valueFor(pid) - float(chosen)) < 1e-4f)
+            return;
         safeThis->applyDiscreteEditorParam(paramId, chosen);
     });
 }
@@ -2797,7 +2799,13 @@ void PulsePanel::mouseDrag(const juce::MouseEvent& e) {
     }
     if (mouseMidiNote_ >= 0) {
         const int n = hitTestKeyboard(lp);
-        if (n >= 0 && n != mouseMidiNote_) {
+        if (n < 0) {
+            proc_.uiNoteOff(mouseMidiNote_);
+            mouseMidiNote_ = -1;
+            repaint();
+            return;
+        }
+        if (n != mouseMidiNote_) {
             proc_.uiNoteOff(mouseMidiNote_);
             mouseMidiNote_ = n;
             proc_.uiNoteOn(n, 112);
@@ -2805,7 +2813,8 @@ void PulsePanel::mouseDrag(const juce::MouseEvent& e) {
     }
 }
 
-void PulsePanel::mouseUp(const juce::MouseEvent&) {
+void PulsePanel::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()) return;
     releaseActiveMouseInteractions();
     repaint();
 }

@@ -64,7 +64,11 @@ OpenAmPulseEditor::OpenAmPulseEditor(OpenAmPulseProcessor& proc)
     cb.onRedo = [this] { processor_.performRedo(); };
     cb.onSelectAb = [this](int slot) { processor_.selectAbSlot(slot); };
     cb.onCopyAb = [this] { processor_.copyActiveAbSlot(); };
-    cb.onPanic = [this] { processor_.allNotesOff(); };
+    cb.onPanic = [this] {
+        releaseAllQwertyNotes();
+        panel_.releaseActiveMouseInteractions();
+        processor_.allNotesOff();
+    };
     cb.onMasterVolumeChanged = [this](float db) {
         auto s = processor_.getExtendedSettings();
         s.rt.masterVolumeDb = db;
@@ -117,6 +121,7 @@ OpenAmPulseEditor::OpenAmPulseEditor(OpenAmPulseProcessor& proc)
 OpenAmPulseEditor::~OpenAmPulseEditor() {
     stopTimer();
     releaseAllQwertyNotes();
+    panel_.releaseActiveMouseInteractions();
     fileChooser_.reset();
     patchBrowser_.reset();
     settingsDialog_.reset();
@@ -143,7 +148,12 @@ void OpenAmPulseEditor::applyUiPreferences(const suite::ExtendedSettings& s) {
 
 void OpenAmPulseEditor::setBrowserOverlayVisible(bool show) {
     if (show && !patchBrowser_) { togglePatchBrowserOverlay(); return; }
-    if (!show && patchBrowser_) { patchBrowser_.reset(); repaint(); }
+    if (!show && patchBrowser_) {
+        releaseAllQwertyNotes();
+        panel_.releaseActiveMouseInteractions();
+        patchBrowser_.reset();
+        repaint();
+    }
 }
 
 void OpenAmPulseEditor::setSettingsOverlayVisible(bool show) {
@@ -152,7 +162,13 @@ void OpenAmPulseEditor::setSettingsOverlayVisible(bool show) {
 }
 
 void OpenAmPulseEditor::togglePatchBrowserOverlay() {
-    if (patchBrowser_) { patchBrowser_.reset(); repaint(); return; }
+    if (patchBrowser_) {
+        releaseAllQwertyNotes();
+        panel_.releaseActiveMouseInteractions();
+        patchBrowser_.reset();
+        repaint();
+        return;
+    }
     settingsDialog_.reset();
     processor_.rebuildPatchManagerBanks();
 
@@ -220,7 +236,16 @@ void OpenAmPulseEditor::togglePatchBrowserOverlay() {
     cb.onDuplicateUserBank = [this](const juce::String& id) { processor_.duplicateUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
     cb.onDeleteUserBank = [this](const juce::String& id) { processor_.deleteUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
     cb.onRescan = [this] { processor_.rebuildPatchManagerBanks(); };
-    cb.onClose = [this] { patchBrowser_.reset(); repaint(); };
+    cb.onStopAudition = [this] {
+        releaseAllQwertyNotes();
+        panel_.releaseActiveMouseInteractions();
+    };
+    cb.onClose = [this] {
+        releaseAllQwertyNotes();
+        panel_.releaseActiveMouseInteractions();
+        patchBrowser_.reset();
+        repaint();
+    };
 
     patchBrowser_ = std::make_unique<suite::PatchBrowserComponent>(processor_.patchManager(), std::move(cb));
     addAndMakeVisible(*patchBrowser_);
@@ -400,6 +425,15 @@ void OpenAmPulseEditor::focusLost(FocusChangeType /*cause*/) {
 }
 
 bool OpenAmPulseEditor::keyPressed(const juce::KeyPress& key) {
+    if (juce::Component::getCurrentlyModalComponent() != nullptr) return false;
+    if (key == juce::KeyPress::escapeKey) {
+        releaseAllQwertyNotes();
+        panel_.releaseActiveMouseInteractions();
+        if (patchBrowser_ != nullptr) { setBrowserOverlayVisible(false); return true; }
+        if (settingsDialog_ != nullptr) { setSettingsOverlayVisible(false); return true; }
+        processor_.allNotesOff();
+        return true;
+    }
     if (patchBrowser_ != nullptr || settingsDialog_ != nullptr) return false;
     if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
         return false;

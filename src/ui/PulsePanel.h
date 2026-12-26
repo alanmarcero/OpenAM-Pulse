@@ -27,6 +27,7 @@ public:
 
     void refreshSnapshot();
     void setSnapshotOverride(const OpenAmPulseProcessor::UiSnapshot& snap);
+    void releaseActiveMouseInteractions();
 
     bool isEditorExpanded() const { return editorExpanded_; }
     void setEditorExpanded(bool expanded);
@@ -70,7 +71,6 @@ private:
     void timerCallback() override;
     void buildNextelTexture();
     void rebuildStaticBackdropIfNeeded(float scale);
-    void releaseActiveMouseInteractions();
     void layoutUnisonStrip();
     juce::Rectangle<float> getUnisonRect() const noexcept { return { 401.0f, 332.0f, 202.0f, 106.0f }; }
 
