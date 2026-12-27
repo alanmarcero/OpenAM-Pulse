@@ -8,9 +8,34 @@ namespace pulse {
 
 PulseBoard::PulseBoard() {
     rom_.fill(0xFF);
+    timerEvents_.reserve(64);
     master_.setMode(Cpu68hc11::Mode::NormalExpanded);
     slave_.setMode(Cpu68hc11::Mode::SpecialBootstrap);
     wireCallbacks();
+}
+
+void PulseBoard::copyStateFrom(const PulseBoard& src, bool copyRom) {
+    if (copyRom) {
+        rom_ = src.rom_;
+    }
+    romLoaded_ = src.romLoaded_;
+    isPulsePlus_ = src.isPulsePlus_;
+    master_.copyStateFrom(src.master_);
+    slave_.copyStateFrom(src.slave_);
+    extEeprom_ = src.extEeprom_;
+    dac12_ = src.dac12_;
+    dispShift_[0] = src.dispShift_[0];
+    dispShift_[1] = src.dispShift_[1];
+    segDigits_ = src.segDigits_;
+    ledByte_ = src.ledByte_;
+    buttonsPressedMask_ = src.buttonsPressedMask_;
+    pots_ = src.pots_;
+    slavePc5_ = src.slavePc5_;
+    masterBootPhase_ = src.masterBootPhase_;
+    midiInFifo_.clear();
+    midiOutFifo_.clear();
+    midiInCooldown_ = 0;
+    timerEvents_.clear();
 }
 
 bool PulseBoard::loadRom(const uint8_t* data, size_t size) {
@@ -101,7 +126,7 @@ void PulseBoard::wireCallbacks() {
             slave_.sciReceiveByte(txByte);
         } else {
             masterBootPhase_ = false;
-            if (midiOutFifo_.size() < 4096) {
+            if (midiOutEnabled_ && midiOutFifo_.size() < 4096) {
                 midiOutFifo_.push_back(txByte);
             }
         }

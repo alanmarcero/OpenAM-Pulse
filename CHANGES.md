@@ -1,5 +1,10 @@
 # OpenAM-Pulse changes
 
+## 1.3.6
+- Expanded OpenAM-Pulse into a 24-voice polyphonic multi-board rack (`kRackBoards = 24`) enabled by default, with lazy cloning, lazy patch/CC synchronization, and lazy sleeping of boards 1..23 below -80 dBFS so monophonic playback runs on Board 0 at 1-board CPU cost and loudness while chords engage up to 24 full hardware voices.
+- Excluded `python`, `python3*`, and `pythonw` helper processes from `LastSessionState` auto-save and updated the toolbar voice telemetry to report live polyphonic voice count.
+- Hardened the Windows CI workflow to verify the `Contents/x86_64-win/*.vst3` binary is present and non-empty before `pluginval` and packaging.
+
 ## 1.3.5
 - Updated the random-program toolbar button label to `P.rn`, added faceplate hover tooltips, widened the `A>B` button, and refreshed preview screenshots with active output metering.
 - Direct value entry pre-fills and parses formatted parameter text, popup menus anchor to their target controls, and resetting to default clears active MIDI CC overrides.

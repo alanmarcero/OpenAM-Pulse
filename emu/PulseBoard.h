@@ -103,6 +103,8 @@ public:
 
     // Hard reset both 68HC11E1 CPUs (preserveEeprom=true keeps saved 40 user patches & settings)
     void reset(bool preserveEeprom = true);
+    void copyStateFrom(const PulseBoard& src, bool copyRom = true);
+    void setMidiOutEnabled(bool enabled) noexcept { midiOutEnabled_ = enabled; }
 
     // Run both CPUs cleanly through the complete power-on boot sequence (~1.8s of emulated time,
     // executes in ~15 ms wall-clock!). Automatically initializes blank EEPROM with factory patches.
@@ -134,6 +136,9 @@ public:
     uint8_t slavePortB() const { return slave_.portB(); }
     bool slaveHardSyncEnabled() const { return (slave_.ram()[0x43] & 0x80) != 0; }
     bool slaveOscDisabled() const { return (slave_.ram()[0x43] & 0x40) != 0; }
+    bool hasPendingMidiIn() const noexcept { return !midiInFifo_.empty() || midiInCooldown_ > 0; }
+    bool isGateActive() const noexcept { return master_.ram()[0x78] != 2; }
+    bool isVcaSilent() const noexcept { return dac12_[DacVcaLeft] <= 352 && dac12_[DacVcaRight] <= 352; }
     uint64_t masterCycles() const { return master_.totalCycles(); }
     uint64_t slaveCycles() const { return slave_.totalCycles(); }
 
@@ -186,6 +191,7 @@ private:
     std::deque<uint8_t> midiInFifo_;
     std::deque<uint8_t> midiOutFifo_;
     int32_t midiInCooldown_ = 0;
+    bool midiOutEnabled_ = true;
 
     // Cycle-exact Slave OC1..OC5 timer edge event queue
     std::vector<OscTimerEvent> timerEvents_;

@@ -238,7 +238,10 @@ public:
             || exeLower == "auval"
             || exeLower == "auvaltool"
             || exeLower.contains("pluginval")
-            || exeLower.contains("vst3plugintesthost");
+            || exeLower.contains("vst3plugintesthost")
+            || exeLower == "python"
+            || exeLower == "pythonw"
+            || exeLower.startsWith("python3");
     }
 
     // Mirrors the PropertiesFile options in LowLatencyStandaloneApp.cpp.

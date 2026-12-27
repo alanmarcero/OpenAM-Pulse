@@ -61,6 +61,7 @@ public:
     void setCallbacks(BusCallbacks cb) { cb_ = std::move(cb); }
     void setFastRom(const uint8_t* rom32k) noexcept { fastRom_ = rom32k; }
     void setFastDac(uint16_t* dac16) noexcept { fastDac_ = dac16; }
+    void copyStateFrom(const Cpu68hc11& src) noexcept;
 
     void reset(bool preserveEeprom = true);
 

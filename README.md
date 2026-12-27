@@ -1,6 +1,6 @@
 # OpenAM-Pulse
 
-Hardware-level emulator of the 1995 Pulse and Pulse+ 3-oscillator programmable monophonic analog synthesizer, packaged as a VST3, AU, CLAP, LV2, and Standalone instrument. It executes the original dual Motorola MC68HC11E1 Master (`IC1007`) and Slave (`IC1011`) microcontrollers in cycle-accurate lockstep at 3.000 MHz E-clock (12.000 MHz crystal) directly from a 32 KB (`27C256`) EPROM binary, including Master's power-on SCI bootstrap upload of Slave's firmware, and feeds the resulting 3.000 MHz hardware timer edges and 12-bit DAC voltages into a circuit-level model of the analog voice board and 24 dB/oct discrete transistor ladder filter.
+Hardware-level emulator of the 1995 Pulse and Pulse+ 3-oscillator programmable analog synthesizer expanded into a 24-voice polyphonic multi-board rack, packaged as a VST3, AU, CLAP, LV2, and Standalone instrument. Each voice runs the original dual Motorola MC68HC11E1 Master (`IC1007`) and Slave (`IC1011`) microcontrollers in cycle-accurate lockstep at 3.000 MHz E-clock (12.000 MHz crystal) directly from a 32 KB (`27C256`) EPROM binary, including Master's power-on SCI bootstrap upload of Slave's firmware, feeding 3.000 MHz hardware timer edges and 12-bit DAC voltages into a circuit-level model of the analog voice board and 24 dB/oct discrete transistor ladder filter. Secondary voice boards sleep when idle and wake lazily on chords, keeping single-note playback at 1-board CPU cost while scaling up to 24 full voices on demand.
 
 Unofficial hardware preservation project; independent software instrument.
 
@@ -39,6 +39,7 @@ OpenAM-Pulse includes **Alan M Bank A** (`presets/Alan_M_Pulse_Bank_A.syx` and `
 | DAC and display bus | 12-bit DAC + 16-ch S&H (`$4000..$40FF`), SPI 3-digit `LTS547AP` 7-seg & LEDs | Exact bus-encoded 12-bit DAC decoding (`ch = addr & 0x0F`, `val12 = (data << 4) | ((addr >> 4) & 0x0F)`) for OSC 1/2/3 & Noise levels, ramp slope CVs, Pulse+ External Audio In VCA (`$4007`), Ladder Cutoff/Resonance, Stereo OTA VCA L/R, and Gate/CV Out. All display segments and Matrix/MIDI LEDs draw directly from Master's live SPI shift-register output. |
 | Analog oscillators and mixer | 3x timer-clocked oscillators + 4-ch mixer + avalanche noise (`dsp/PulseAnalogEngine.h/.cpp`) | Driven from Slave's 3.000 MHz `OC5/OC4` (OSC 1 + `PA3 ^ PA4` PWM XOR), `OC3/OC2` (OSC 2 + `PA5 ^ PA6` PWM XOR + `OC1` Hard Sync), and `OC1` (OSC 3), with PolyBLEP2/PolyBLAMP2 anti-aliasing at 333 ns edge timestamps, bowed-ramp curvature, OSC 2 x OSC 3 Cross-Mod (`CrS`), avalanche noise, and Pulse+ External Audio Input. |
 | Analog filter and VCA | 24 dB/oct discrete transistor ladder VCF + Dual LM13700 stereo VCA | ZDF/TPT 4-pole nonlinear transistor ladder (`CA3046` + `2N2484` differential pairs) solved via 3-iteration Newton-Raphson with sparse 4x4 Jacobian at adaptive 2x/4x oversampling, 384 DAC counts/octave tracking, self-oscillation, comparator feedback wired to Master `IC1 (PA2)` for calibration, and equal-power stereo panning from `$400A`/`$400B`. |
+| Polyphonic voice rack | 24-voice multi-board rack (`src/PulseRack.h`) | Stacks 24 independent Pulse / Pulse+ boards by default. Board 0 owns the 3-digit display, LEDs, front panel, NVRAM, SysEx readback, and arpeggiator sync; boards 1..23 clone the post-boot state and patch lazily, step only while held or decaying above -80 dBFS, and mirror live CCs, SysEx, pitch bend, mod wheel, aftertouch, and sustain pedal across active voices. |
 
 ## Dual firmware support and front panel
 
@@ -88,12 +89,14 @@ Outputs are written under `build/OpenAMPulse_artefacts/Release/` (`VST3/OpenAM-P
 ./build/test_68hc11
 ./build/test_pulse_dsp
 ./build/test_pulse_params
+./build/test_pulse_rack
 ./build/test_pulse_hw
 ```
 
 - `test_68hc11` (no ROM required): checks MC68HC11E1 ISA, `MUL`/`IDIV`/`FDIV`, bit ops, write-1-to-clear `TFLG1`, internal `PPROG` EEPROM programming, and bit-banged 93C66 Microwire EEPROM I/O.
 - `test_pulse_dsp` (no ROM required): checks 24 dB/oct Transistor Ladder frequency response, stopband slope, self-oscillation tracking across C3-C6 and 44.1/48/96 kHz, and noise floor.
 - `test_pulse_params` (no ROM required): checks all 72 Pulse / Pulse+ parameter specifications, MIDI CC uniqueness, value clamping/formatting, 77-byte Program Dump SysEx parsing, 12-byte Global Parameter Dump SysEx round-trip, and the bundled `Alan M Bank A` `.syx` framing, checksums, and companion names file.
+- `test_pulse_rack` (no ROM required; extends with live audio checks when `roms/` is present): checks 24-voice polyphonic board allocation, board 0 mono preference, `note -> board` release routing, sustain pedal, oldest-releasing and oldest-held voice stealing, and lazy patch sync and sleeping.
 - `test_pulse_hw` (uses `roms/`): cold-boots both Pulse v2.01 and Pulse+ v2.01 ROMs, verifies panel buttons, ADC pots, stereo panning, 100-patch audio sweep, realtime speed, and NVRAM warm-reboot persistence.
 
 ## License

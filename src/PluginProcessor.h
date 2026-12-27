@@ -4,6 +4,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include "PulseParams.h"
+#include "PulseRack.h"
 #include "dsp/PulseAnalogEngine.h"
 #include "emu/PulseBoard.h"
 #include "suite/AbSlots.h"
@@ -37,6 +38,7 @@ public:
         float peakR = 0.0f;
         float limiterGrDb = 0.0f;
         bool clipped = false;
+        int activeVoices = 0;
         float cpuLoadPct = 0.0f;
         double cutoffHz = 1000.0;
         double resonanceK = 0.0;
@@ -219,6 +221,7 @@ private:
         float peakR = 0.0f;
         float limiterGrDb = 0.0f;
         bool clipped = false;
+        int activeVoices = 0;
         float cpuLoadPct = 0.0f;
         double cutoffHz = 1000.0;
         double resonanceK = 0.0;
@@ -259,14 +262,15 @@ private:
     juce::AudioProcessorValueTreeState apvts_;
 
     mutable std::mutex hwMutex_;
-    pulse::PulseBoard board_;
-    pulse::PulseAnalogEngine engine_;
+    pulse::PulseRack rack_;
 
     // Pre-allocated RT work buffers (sized in prepareToPlay, zero allocs in processBlock!)
     std::vector<float> rtExtL_;
     std::vector<float> rtExtR_;
     std::vector<float> rtTmpL_;
     std::vector<float> rtTmpR_;
+    std::vector<float> rtVoiceL_;
+    std::vector<float> rtVoiceR_;
     juce::MidiBuffer deferredMidi_; // MIDI from blocks that could not take hwMutex_
 
     std::vector<uint8_t> pulseRomBytes_;

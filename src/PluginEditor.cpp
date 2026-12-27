@@ -335,7 +335,7 @@ void OpenAmPulseEditor::timerCallback() {
     suiteToolbar_->setMasterState(ext.rt.masterVolumeDb, ext.rt.limiterMode, ext.rt.lockMasterSection);
     suiteToolbar_->setPostFxActive(ext.rt.postFx.enabled);
     suiteToolbar_->setZoomPercent(juce::roundToInt(100.0f * float(getWidth()) / float(pulseui::PulsePanel::kLogicalW)));
-    suiteToolbar_->updateTelemetry(s.peakL, s.peakR, s.limiterGrDb, s.clipped, s.hw.gateActive ? 1 : 0, s.cpuLoadPct);
+    suiteToolbar_->updateTelemetry(s.peakL, s.peakR, s.limiterGrDb, s.clipped, s.activeVoices, s.cpuLoadPct);
 }
 
 void OpenAmPulseEditor::applyAspectAndSize(bool expanded, int preferredWidth) {

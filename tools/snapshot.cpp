@@ -1234,8 +1234,12 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         check(suite::LastSessionState::isPluginHelperProcessName("auvaltool")
                   && suite::LastSessionState::isPluginHelperProcessName("pluginval")
                   && suite::LastSessionState::isPluginHelperProcessName("vst3plugintesthost")
+                  && suite::LastSessionState::isPluginHelperProcessName("python")
+                  && suite::LastSessionState::isPluginHelperProcessName("python3")
+                  && suite::LastSessionState::isPluginHelperProcessName("python3.12")
+                  && suite::LastSessionState::isPluginHelperProcessName("pythonw")
                   && !suite::LastSessionState::isPluginHelperProcessName("reaper"),
-              "Validators and test hosts do not write the last-session file");
+              "Validators, test hosts, and python helpers do not write the last-session file");
 #if JUCE_MAC
         suite::LastSessionState settingsProbe(freshProc, "OpenAM-Pulse");
         check(settingsProbe.standaloneSettingsFile() == juce::File("~/Library/Application Support/OpenAM-Pulse.settings"),
@@ -1507,6 +1511,32 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
             for (int i = 0; i < 256; ++i)
                 if (!std::isfinite(uBuf.getSample(c, i))) uFinite = false;
         check(uFinite, "Analog Unison: 8-voice processing produces finite stereo audio");
+
+        // 24-voice polyphonic chord verification through OpenAmPulseProcessor
+        {
+            auto polyProc = std::make_unique<OpenAmPulseProcessor>();
+            polyProc->prepareToPlay(48000.0, 256);
+            juce::AudioBuffer<float> pBuf(2, 256);
+            juce::MidiBuffer pMidi;
+            for (int i = 0; i < pulse::PulseRack::kRackBoards; ++i)
+                pMidi.addEvent(juce::MidiMessage::noteOn(1, 36 + i, uint8_t(100)), 0);
+            pBuf.clear();
+            polyProc->processBlock(pBuf, pMidi);
+            check(polyProc->getUiSnapshot().activeVoices == pulse::PulseRack::kRackBoards,
+                  "24-note chord engages all 24 rack voices in UiSnapshot");
+            pMidi.clear();
+            for (int i = 0; i < pulse::PulseRack::kRackBoards; ++i)
+                pMidi.addEvent(juce::MidiMessage::noteOff(1, 36 + i), 0);
+            pBuf.clear();
+            polyProc->processBlock(pBuf, pMidi);
+            for (int b = 0; b < 60; ++b) {
+                pBuf.clear();
+                pMidi.clear();
+                polyProc->processBlock(pBuf, pMidi);
+            }
+            check(polyProc->getUiSnapshot().activeVoices == 0 || !polyProc->getUiSnapshot().hw.gateActive,
+                  "24-note chord releases all gates cleanly");
+        }
 
         juce::MemoryBlock legacyBlob;
         uProc->getStateInformation(legacyBlob);

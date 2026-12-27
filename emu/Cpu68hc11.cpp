@@ -9,6 +9,78 @@ Cpu68hc11::Cpu68hc11() {
     eeprom_.fill(0xFF);
 }
 
+void Cpu68hc11::copyStateFrom(const Cpu68hc11& src) noexcept {
+    // Copy architectural and peripheral state while keeping cb_, fastRom_, and fastDac_ bound to *this.
+    a_ = src.a_;
+    b_ = src.b_;
+    ix_ = src.ix_;
+    iy_ = src.iy_;
+    sp_ = src.sp_;
+    pc_ = src.pc_;
+    ccr_ = src.ccr_;
+    stopped_ = src.stopped_;
+    waiting_ = src.waiting_;
+    mode_ = src.mode_;
+    bootPhase_ = src.bootPhase_;
+    bootCount_ = src.bootCount_;
+    totalCycles_ = src.totalCycles_;
+    irqLine_ = src.irqLine_;
+    xirqLine_ = src.xirqLine_;
+    ram_ = src.ram_;
+    eeprom_ = src.eeprom_;
+    initReg_ = src.initReg_;
+    regBase_ = src.regBase_;
+    ramBase_ = src.ramBase_;
+    portA_ = src.portA_;
+    pioc_ = src.pioc_;
+    portC_ = src.portC_;
+    portB_ = src.portB_;
+    portCL_ = src.portCL_;
+    ddrC_ = src.ddrC_;
+    portD_ = src.portD_;
+    ddrD_ = src.ddrD_;
+    tcnt_ = src.tcnt_;
+    tcntPrescaleAccum_ = src.tcntPrescaleAccum_;
+    std::memcpy(tic_, src.tic_, sizeof(tic_));
+    std::memcpy(toc_, src.toc_, sizeof(toc_));
+    oc1m_ = src.oc1m_;
+    oc1d_ = src.oc1d_;
+    tctl1_ = src.tctl1_;
+    tctl2_ = src.tctl2_;
+    tmsk1_ = src.tmsk1_;
+    tflg1_ = src.tflg1_;
+    tmsk2_ = src.tmsk2_;
+    tflg2_ = src.tflg2_;
+    pactl_ = src.pactl_;
+    pacnt_ = src.pacnt_;
+    rtiAccum_ = src.rtiAccum_;
+    spcr_ = src.spcr_;
+    spsr_ = src.spsr_;
+    spdrIn_ = src.spdrIn_;
+    spdrOut_ = src.spdrOut_;
+    spsrReadWhileSpif_ = src.spsrReadWhileSpif_;
+    baud_ = src.baud_;
+    sccr1_ = src.sccr1_;
+    sccr2_ = src.sccr2_;
+    scsr_ = src.scsr_;
+    scdrRx_ = src.scdrRx_;
+    scdrTxPending_ = src.scdrTxPending_;
+    scdrTxActive_ = src.scdrTxActive_;
+    sciTxCountdown_ = src.sciTxCountdown_;
+    scsrReadWhileRdrf_ = src.scsrReadWhileRdrf_;
+    scsrReadWhileTdre_ = src.scsrReadWhileTdre_;
+    adctl_ = src.adctl_;
+    std::memcpy(adr_, src.adr_, sizeof(adr_));
+    bprot_ = src.bprot_;
+    option_ = src.option_;
+    pprog_ = src.pprog_;
+    eeLatchAddr_ = src.eeLatchAddr_;
+    eeLatchData_ = src.eeLatchData_;
+    eeLatched_ = src.eeLatched_;
+    hprio_ = src.hprio_;
+    config_ = src.config_;
+}
+
 void Cpu68hc11::reset(bool preserveEeprom) {
     a_ = 0;
     b_ = 0;

@@ -65,6 +65,14 @@ if(PULSE_BUILD_TESTS)
         target_compile_options(test_pulse_params PRIVATE -Wall -Wextra -Wshadow)
     endif()
     add_test(NAME pulse_params_tests COMMAND test_pulse_params)
+
+    add_executable(test_pulse_rack tests/test_pulse_rack.cpp)
+    target_include_directories(test_pulse_rack PRIVATE src)
+    target_link_libraries(test_pulse_rack PRIVATE pulse_core)
+    if(NOT MSVC)
+        target_compile_options(test_pulse_rack PRIVATE -Wall -Wextra -Wshadow)
+    endif()
+    add_test(NAME pulse_rack_tests COMMAND test_pulse_rack WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif()
 
 option(PULSE_BUILD_PLUGIN "Build JUCE VST3 / Standalone plugin" ON)
@@ -143,7 +151,7 @@ if(PULSE_BUILD_PLUGIN)
 
     openam_configure_audio_drivers(OpenAMPulse)
     openam_attach_low_latency_standalone(OpenAMPulse "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
-    openam_add_clap_target(OpenAMPulse "com.alanmarcero.openampulse" instrument synthesizer monophonic stereo)
+    openam_add_clap_target(OpenAMPulse "com.alanmarcero.openampulse" instrument synthesizer polyphonic stereo)
     openam_sign_macos_bundles(OpenAMPulse)
 
     option(PULSE_SNAPSHOT "Build headless UI screenshot and verification tool" ON)

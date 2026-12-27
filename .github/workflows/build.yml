@@ -114,6 +114,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $vst3Bin = Get-Item "build/OpenAMPulse_artefacts/Release/VST3/OpenAM-Pulse.vst3/Contents/x86_64-win/*.vst3" -ErrorAction SilentlyContinue
+          if (-not $vst3Bin -or ($vst3Bin | Where-Object { $_.Length -gt 0 }).Count -eq 0) {
+            throw "Missing or empty Windows VST3 binary under Contents/x86_64-win/"
+          }
           for ($i = 1; $i -le 6; $i++) {
             try { Invoke-WebRequest -Uri https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip -OutFile pluginval.zip; Expand-Archive pluginval.zip -DestinationPath pluginval; break }
             catch { if ($i -eq 6) { throw }; Start-Sleep -Seconds 10 }
