@@ -1,5 +1,8 @@
 # OpenAM-Pulse changes
 
+## 1.3.7
+- Display the plugin version in the bottom-right corner of the hover info bar, clear of the window resize grip.
+
 ## 1.3.6
 - Expanded OpenAM-Pulse into a 24-voice polyphonic multi-board rack (`kRackBoards = 24`) enabled by default, with lazy cloning, lazy patch/CC synchronization, and lazy sleeping of boards 1..23 below -80 dBFS so monophonic playback runs on Board 0 at 1-board CPU cost and loudness while chords engage up to 24 full hardware voices.
 - Excluded `python`, `python3*`, and `pythonw` helper processes from `LastSessionState` auto-save and updated the toolbar voice telemetry to report live polyphonic voice count.

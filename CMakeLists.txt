@@ -166,6 +166,7 @@ if(PULSE_BUILD_PLUGIN)
             JUCE_REPORT_APP_USAGE=0
             JUCE_STANDALONE_APPLICATION=1
             JucePlugin_Build_Standalone=0
+            JucePlugin_VersionString="${PULSE_VERSION}"
             JUCE_MODAL_LOOPS_PER_PERFORM=1
             JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(OpenAmPulseShot PRIVATE

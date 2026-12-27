@@ -245,13 +245,17 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
     }
     {
         suite::SuiteToolbar* toolbar = nullptr;
+        suite::HoverInfoBar* hoverBar = nullptr;
         std::function<void(juce::Component&)> findToolbar = [&](juce::Component& c) {
             for (auto* child : c.getChildren()) {
                 if (auto* t = dynamic_cast<suite::SuiteToolbar*>(child)) toolbar = t;
+                if (auto* h = dynamic_cast<suite::HoverInfoBar*>(child)) hoverBar = h;
                 findToolbar(*child);
             }
         };
         findToolbar(*ed);
+        check(hoverBar != nullptr && hoverBar->versionText() == juce::String("v" JucePlugin_VersionString),
+              "HoverInfoBar defaults to plugin version string");
         const juce::StringArray limLabels{ "LIM:-", "SOFT", "BRKW", "LOOK" };
         juce::TextButton* limBtn = nullptr;
         for (auto* child : toolbar->getChildren())
