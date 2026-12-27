@@ -196,6 +196,13 @@ uint8_t Cpu68hc11::peek8(uint16_t addr) const {
     if ((config_ & 0x01) && addr >= 0xB600 && addr <= 0xB7FF) {
         return eeprom_[addr - 0xB600];
     }
+    const uint32_t extRamOff = static_cast<uint32_t>(addr) - fastRamBase_;
+    if (extRamOff < fastRamSize_) {
+        return fastRam_[extRamOff];
+    }
+    if (fastRom_ && addr >= 0x8000u) {
+        return fastRom_[addr - 0x8000u];
+    }
     if (cb_.extRead) {
         return cb_.extRead(addr);
     }
@@ -211,6 +218,10 @@ uint8_t Cpu68hc11::read8(uint16_t addr) {
     }
     if ((config_ & 0x01) && uint32_t(addr - 0xB600u) < 512u) {
         return eeprom_[addr - 0xB600u];
+    }
+    const uint32_t extRamOff = static_cast<uint32_t>(addr) - fastRamBase_;
+    if (extRamOff < fastRamSize_) {
+        return fastRam_[extRamOff];
     }
     if (fastRom_) {
         return (addr >= 0x8000u) ? fastRom_[addr - 0x8000u] : 0xFFu;
@@ -237,6 +248,11 @@ void Cpu68hc11::write8(uint16_t addr, uint8_t val) {
             eeLatchData_ = val;
             eeLatched_ = true;
         }
+        return;
+    }
+    const uint32_t extRamOff = static_cast<uint32_t>(addr) - fastRamBase_;
+    if (extRamOff < fastRamSize_) {
+        fastRam_[extRamOff] = val;
         return;
     }
     if (fastDac_) {

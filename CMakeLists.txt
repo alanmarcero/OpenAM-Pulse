@@ -35,7 +35,10 @@ add_library(pulse_core STATIC
 set_target_properties(pulse_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
     target_include_directories(pulse_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-    target_compile_options(pulse_core PRIVATE /O2 /W3)
+    target_compile_options(pulse_core PRIVATE $<$<NOT:$<CONFIG:Debug>>:/O2> /W3)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(pulse_core PRIVATE $<$<NOT:$<CONFIG:Debug>>:/clang:-O3>)
+    endif()
 else()
     # -iquote prevents the repo VERSION file from shadowing C++ <version> on case-insensitive macOS/APFS
     target_compile_options(pulse_core PUBLIC -iquote ${CMAKE_CURRENT_SOURCE_DIR})
@@ -134,6 +137,12 @@ if(PULSE_BUILD_PLUGIN)
 
     target_sources(OpenAMPulse PRIVATE ${PULSE_PLUGIN_SOURCES})
     target_include_directories(OpenAMPulse PRIVATE src)
+    if(MSVC)
+        target_compile_options(OpenAMPulse PRIVATE $<$<NOT:$<CONFIG:Debug>>:/O2>)
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_compile_options(OpenAMPulse PRIVATE $<$<NOT:$<CONFIG:Debug>>:/clang:-O3>)
+        endif()
+    endif()
     target_compile_definitions(OpenAMPulse PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0

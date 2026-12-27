@@ -1,5 +1,8 @@
 # OpenAM-Pulse changes
 
+## 1.3.8
+- Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `68HC11` direct internal-RAM fast-memory pointers across the polyphonic rack, added bounded audio-thread lock spin-retry, and moved state serialization compression outside `hwMutex_`.
+
 ## 1.3.7
 - Display the plugin version in the bottom-right corner of the hover info bar, clear of the window resize grip.
 

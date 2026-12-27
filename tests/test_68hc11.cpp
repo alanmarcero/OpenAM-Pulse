@@ -332,6 +332,35 @@ int main() {
         CHECK((cpu.ccr() & pulse::Cpu68hc11::CCR_V) != 0 && (cpu.ccr() & pulse::Cpu68hc11::CCR_C) == 0,
               "FDIV overflow with X=1 sets V=1, C=0 without divide-by-zero");
     }
+    {
+        // Verify setFastRam direct external SRAM range alongside setFastRom, setFastDac, and internal RAM priority
+        std::array<uint8_t, 0x8000> rom{};
+        std::array<uint8_t, 0x2000> extSram{};
+        std::array<uint16_t, 16> dac{};
+        int cbHits = 0;
+        rom[0x7FFE] = 0x80; rom[0x7FFF] = 0x00;
+        rom[0] = 0x86; rom[1] = 0x5C;             // LDAA #$5C
+        rom[2] = 0xB7; rom[3] = 0x20; rom[4] = 0x10; // STAA $2010 (external SRAM)
+        rom[5] = 0x97; rom[6] = 0x20;             // STAA $0020 (internal 512B RAM)
+        rom[7] = 0xB6; rom[8] = 0x20; rom[9] = 0x10; // LDAA $2010
+        rom[10] = 0xB7; rom[11] = 0x40; rom[12] = 0x32; // STAA $4032 (DAC ch 2, low nib 3)
+        pulse::Cpu68hc11 cpu;
+        pulse::Cpu68hc11::BusCallbacks cb{};
+        cb.extRead = [&](uint16_t) -> uint8_t { ++cbHits; return 0xEE; };
+        cb.extWrite = [&](uint16_t, uint8_t) { ++cbHits; };
+        cpu.setCallbacks(cb);
+        cpu.setFastRom(rom.data());
+        cpu.setFastDac(dac.data());
+        cpu.setFastRam(extSram.data(), 0x2000u, static_cast<uint32_t>(extSram.size()));
+        cpu.reset(false);
+        int s = 0;
+        while (s < 5) {
+            cpu.step();
+            ++s;
+        }
+        CHECK(cbHits == 0 && extSram[0x0010] == 0x5C && cpu.ram()[0x20] == 0x5C && dac[2] == 0x05C3u,
+              "setFastRam direct external SRAM bypasses std::function while preserving internal RAM & DAC");
+    }
     if (gFails == 0) {
         std::printf("ALL MC68HC11E1 & 93C66 UNIT TESTS PASSED!\n");
         return 0;

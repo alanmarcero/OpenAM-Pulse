@@ -61,6 +61,11 @@ public:
     void setCallbacks(BusCallbacks cb) { cb_ = std::move(cb); }
     void setFastRom(const uint8_t* rom32k) noexcept { fastRom_ = rom32k; }
     void setFastDac(uint16_t* dac16) noexcept { fastDac_ = dac16; }
+    void setFastRam(uint8_t* ram, uint16_t base, uint32_t size) noexcept {
+        fastRam_ = ram;
+        fastRamBase_ = base;
+        fastRamSize_ = (ram != nullptr) ? size : 0u;
+    }
     void copyStateFrom(const Cpu68hc11& src) noexcept;
 
     void reset(bool preserveEeprom = true);
@@ -227,6 +232,9 @@ private:
     BusCallbacks cb_;
     const uint8_t* fastRom_ = nullptr;
     uint16_t* fastDac_ = nullptr;
+    uint8_t* fastRam_ = nullptr;
+    uint32_t fastRamBase_ = 0;
+    uint32_t fastRamSize_ = 0;
 
     // Internal register read/write
     uint8_t readReg(uint8_t offset);

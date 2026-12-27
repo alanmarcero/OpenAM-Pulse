@@ -92,8 +92,13 @@ jobs:
         shell: bash
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
 
-      - name: Configure (Windows / Linux)
-        if: runner.os != 'macOS'
+      - name: Configure (Windows ClangCL)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cmake -B build -T ClangCL -DCMAKE_BUILD_TYPE=Release
+
+      - name: Configure (Linux)
+        if: runner.os == 'Linux'
         shell: bash
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
@@ -140,6 +145,11 @@ jobs:
         run: |
           $v = (Get-Content VERSION -Raw).Trim()
           $a = "build/OpenAMPulse_artefacts/Release"
+          $vst3Dir = Join-Path $a "VST3\OpenAM-Pulse.vst3\Contents\x86_64-win"
+          $vst3Bin = Get-ChildItem -Path $vst3Dir -Filter "*.vst3" -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 }
+          if (-not $vst3Bin) {
+            throw "Missing or empty Windows VST3 binary under Contents/x86_64-win/"
+          }
           $o = "OpenAM-Pulse-v$v-Windows"
           New-Item -ItemType Directory -Force $o | Out-Null
           Copy-Item -Recurse "$a/VST3/OpenAM-Pulse.vst3" $o/

@@ -7,6 +7,9 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#if defined(_M_X64) || defined(_M_IX86) || defined(__i386__) || defined(__x86_64__)
+ #include <immintrin.h>
+#endif
 
 namespace {
 
@@ -1067,6 +1070,20 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     }
 
     std::unique_lock<std::mutex> lock(hwMutex_, std::try_to_lock);
+    int retry = 0;
+    while (!lock.owns_lock() && retry < 8) {
+        int spin = 0;
+        while (spin < 64) {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__i386__) || defined(__x86_64__)
+            _mm_pause();
+#elif defined(__aarch64__)
+            __asm__ __volatile__("yield" ::: "memory");
+#endif
+            ++spin;
+        }
+        (void)lock.try_lock();
+        ++retry;
+    }
     if (!lock.owns_lock()) {
         // Keep the MIDI for the next block, so a note-off is not lost while another thread holds the lock.
         deferredMidi_.addEvents(midiMessages, 0, -1, 0);
@@ -1600,36 +1617,49 @@ juce::String OpenAmPulseProcessor::activePatchUri() const {
 }
 
 void OpenAmPulseProcessor::getStateInformation(juce::MemoryBlock& destData) {
-    // Clean v2 wrapper <OpenPulseState> separating ALL 10+ non-parameter properties & romPaths from APVTS <PARAMS>!
-    juce::ValueTree root("OpenPulseState");
-    root.setProperty("version", 2, nullptr);
+    // Copy compact hardware state onto the stack under hwMutex_, then perform ValueTree/XML/Base64 allocations unlocked.
+    uint8_t nvram[pulse::PulseBoard::kNvramSize];
+    std::array<uint8_t, 128> ccSnap{};
+    pulseparams::GlobalState glbSnap{};
+    bool usePlusSnap = false;
+    int curProg = 0;
+    juce::String romPathSnap;
+    juce::String plusRomPathSnap;
     {
         std::lock_guard<std::mutex> lock(hwMutex_);
         syncDirtyApvtsToMirrorLocked();
-        root.addChild(apvts_.copyState(), -1, nullptr);
-
-        uint8_t nvram[pulse::PulseBoard::kNvramSize];
         const auto& board0 = rack_.primaryBoard();
         board0.saveNvram(nvram);
-        root.setProperty("nvram", juce::MemoryBlock(nvram, sizeof(nvram)).toBase64Encoding(), nullptr);
-        root.setProperty("ccState", juce::MemoryBlock(ccState_.data(), ccState_.size()).toBase64Encoding(), nullptr);
-        root.setProperty("glbStartupProg", int(globals_.startupProgram), nullptr);
-        root.setProperty("glbTune", int(globals_.masterTune), nullptr);
-        root.setProperty("glbCtrlX", int(globals_.controlX), nullptr);
-        root.setProperty("glbMidiCh", int(globals_.midiChannel), nullptr);
-        root.setProperty("glbDevId", int(globals_.deviceId), nullptr);
-        root.setProperty("usePulsePlus", usingPulsePlus_, nullptr);
-        const int curProg = board0.isRomLoaded() ? int(board0.getState().program) : int(virtualProgram_);
-        root.setProperty("program", curProg, nullptr);
-        const int bundledSlot = activeBundledSlot_.load(std::memory_order_relaxed);
-        if (bundledSlot >= 0)
-            root.setProperty("activeBundledSlot", bundledSlot, nullptr);
-        root.setProperty("editorExpanded", editorExpanded_.load(std::memory_order_relaxed), nullptr);
-        root.setProperty("romPath", pulseRomPath_, nullptr);
-        root.setProperty("plusRomPath", pulsePlusRomPath_, nullptr);
-        root.setProperty("editorWidth", savedEditorW_.load(std::memory_order_relaxed), nullptr);
-        root.setProperty("editorHeight", savedEditorH_.load(std::memory_order_relaxed), nullptr);
+        ccSnap = ccState_;
+        glbSnap = globals_;
+        usePlusSnap = usingPulsePlus_;
+        const int hwProg = int(board0.masterCpu().ram()[0x7E]);
+        const int virtProg = int(virtualProgram_);
+        curProg = board0.isRomLoaded() ? hwProg : virtProg;
+        romPathSnap = pulseRomPath_;
+        plusRomPathSnap = pulsePlusRomPath_;
     }
+
+    juce::ValueTree root("OpenPulseState");
+    root.setProperty("version", 2, nullptr);
+    root.addChild(apvts_.copyState(), -1, nullptr);
+    root.setProperty("nvram", juce::MemoryBlock(nvram, sizeof(nvram)).toBase64Encoding(), nullptr);
+    root.setProperty("ccState", juce::MemoryBlock(ccSnap.data(), ccSnap.size()).toBase64Encoding(), nullptr);
+    root.setProperty("glbStartupProg", int(glbSnap.startupProgram), nullptr);
+    root.setProperty("glbTune", int(glbSnap.masterTune), nullptr);
+    root.setProperty("glbCtrlX", int(glbSnap.controlX), nullptr);
+    root.setProperty("glbMidiCh", int(glbSnap.midiChannel), nullptr);
+    root.setProperty("glbDevId", int(glbSnap.deviceId), nullptr);
+    root.setProperty("usePulsePlus", usePlusSnap, nullptr);
+    root.setProperty("program", curProg, nullptr);
+    const int bundledSlot = activeBundledSlot_.load(std::memory_order_relaxed);
+    if (bundledSlot >= 0)
+        root.setProperty("activeBundledSlot", bundledSlot, nullptr);
+    root.setProperty("editorExpanded", editorExpanded_.load(std::memory_order_relaxed), nullptr);
+    root.setProperty("romPath", romPathSnap, nullptr);
+    root.setProperty("plusRomPath", plusRomPathSnap, nullptr);
+    root.setProperty("editorWidth", savedEditorW_.load(std::memory_order_relaxed), nullptr);
+    root.setProperty("editorHeight", savedEditorH_.load(std::memory_order_relaxed), nullptr);
     midiCc_.writeState(root);
     if (auto abXml = abSlots_.toXml()) root.addChild(juce::ValueTree::fromXml(*abXml), -1, nullptr);
     if (auto extXml = extSettings_.toXml()) root.addChild(juce::ValueTree::fromXml(*extXml), -1, nullptr);

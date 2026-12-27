@@ -135,6 +135,8 @@ void PulseBoard::wireCallbacks() {
     master_.setCallbacks(std::move(mcb));
     master_.setFastRom(rom_.data());
     master_.setFastDac(dac12_.data());
+    // Both 68HC11E1 MCUs use on-chip 512B SRAM ($0000..$01FF); no external SRAM chip exists on the board.
+    master_.setFastRam(nullptr, 0, 0);
 
     // --- SLAVE MC68HC11E1 (IC1011) ---
     Cpu68hc11::BusCallbacks scb;
@@ -183,6 +185,7 @@ void PulseBoard::wireCallbacks() {
     };
 
     slave_.setCallbacks(std::move(scb));
+    slave_.setFastRam(nullptr, 0, 0);
 }
 
 void PulseBoard::updateSlaveMicrowire() {
