@@ -82,6 +82,9 @@ void PulseBoard::wireCallbacks() {
     };
 
     mcb.readPortA = [this]() -> uint8_t {
+        if (!masterBootPhase_) {
+            Cpu68hc11::catchUpIdle(slave_, master_.totalCycles());
+        }
         // PA0 = Slave PORTC.5 handshake / IC3!
         return slavePc5_ ? 0x01 : 0x00;
     };
@@ -112,6 +115,9 @@ void PulseBoard::wireCallbacks() {
             dispShift_[1] = mosiByte;
             return 0xFF;
         } else {
+            if (!masterBootPhase_) {
+                Cpu68hc11::catchUpIdle(slave_, master_.totalCycles());
+            }
             uint8_t miso = 0xFF;
             slave_.spiSlaveExchange(mosiByte, miso);
             return miso;
@@ -240,12 +246,13 @@ void PulseBoard::runCycles(uint32_t cycles) {
     if (!romLoaded_) return;
 
     uint64_t targetMaster = master_.totalCycles() + cycles;
+    if (!masterBootPhase_ && midiInCooldown_ <= 0 && midiInFifo_.empty()) {
+        Cpu68hc11::runLockstep(master_, slave_, targetMaster);
+        return;
+    }
     while (master_.totalCycles() < targetMaster) {
         uint32_t mc = master_.step();
-        // Catch Slave up in tight lockstep with Master's E-clock
-        while (slave_.totalCycles() < master_.totalCycles()) {
-            slave_.step();
-        }
+        Cpu68hc11::catchUpIdle(slave_, master_.totalCycles());
         if (midiInCooldown_ > 0 || !midiInFifo_.empty() || masterBootPhase_) {
             processMidiInPacing(mc);
         }

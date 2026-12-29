@@ -31,6 +31,7 @@ void Cpu68hc11::copyStateFrom(const Cpu68hc11& src) noexcept {
     initReg_ = src.initReg_;
     regBase_ = src.regBase_;
     ramBase_ = src.ramBase_;
+    standardMap_ = src.standardMap_;
     portA_ = src.portA_;
     pioc_ = src.pioc_;
     portC_ = src.portC_;
@@ -54,6 +55,8 @@ void Cpu68hc11::copyStateFrom(const Cpu68hc11& src) noexcept {
     pactl_ = src.pactl_;
     pacnt_ = src.pacnt_;
     rtiAccum_ = src.rtiAccum_;
+    rtiPeriod_ = src.rtiPeriod_;
+    ticksUntilTimer_ = 0;
     spcr_ = src.spcr_;
     spsr_ = src.spsr_;
     spdrIn_ = src.spdrIn_;
@@ -69,6 +72,7 @@ void Cpu68hc11::copyStateFrom(const Cpu68hc11& src) noexcept {
     sciTxCountdown_ = src.sciTxCountdown_;
     scsrReadWhileRdrf_ = src.scsrReadWhileRdrf_;
     scsrReadWhileTdre_ = src.scsrReadWhileTdre_;
+    refreshSciIrq();
     adctl_ = src.adctl_;
     std::memcpy(adr_, src.adr_, sizeof(adr_));
     bprot_ = src.bprot_;
@@ -99,6 +103,7 @@ void Cpu68hc11::reset(bool preserveEeprom) {
     initReg_ = 0x01;
     regBase_ = 0x1000;
     ramBase_ = 0x0000;
+    standardMap_ = true;
 
     portA_ = 0;
     pioc_ = 0;
@@ -124,6 +129,8 @@ void Cpu68hc11::reset(bool preserveEeprom) {
     pactl_ = 0;
     pacnt_ = 0;
     rtiAccum_ = 0;
+    rtiPeriod_ = 8192;
+    ticksUntilTimer_ = 0;
 
     spcr_ = 0;
     spsr_ = 0;
@@ -141,6 +148,7 @@ void Cpu68hc11::reset(bool preserveEeprom) {
     sciTxCountdown_ = 0;
     scsrReadWhileRdrf_ = false;
     scsrReadWhileTdre_ = false;
+    sciIrqPending_ = false;
 
     adctl_ = 0;
     for (auto& v : adr_) v = 0;
@@ -209,7 +217,38 @@ uint8_t Cpu68hc11::peek8(uint16_t addr) const {
     return 0xFF;
 }
 
+void Cpu68hc11::refreshSciIrq() noexcept {
+    const bool tx = ((sccr2_ & 0x80u) != 0u && (scsr_ & 0x80u) != 0u)
+                 || ((sccr2_ & 0x40u) != 0u && (scsr_ & 0x40u) != 0u);
+    const bool rx = ((sccr2_ & 0x20u) != 0u && (scsr_ & 0x28u) != 0u)
+                 || ((sccr2_ & 0x10u) != 0u && (scsr_ & 0x10u) != 0u);
+    sciIrqPending_ = tx || rx;
+}
+
+void Cpu68hc11::recomputeTimerHorizon() noexcept {
+    uint32_t minTicks = 0x10000u - uint32_t(tcnt_);
+    const uint32_t d0 = uint32_t(uint16_t(toc_[0] - tcnt_ - 1u)) + 1u;
+    const uint32_t d1 = uint32_t(uint16_t(toc_[1] - tcnt_ - 1u)) + 1u;
+    const uint32_t d2 = uint32_t(uint16_t(toc_[2] - tcnt_ - 1u)) + 1u;
+    const uint32_t d3 = uint32_t(uint16_t(toc_[3] - tcnt_ - 1u)) + 1u;
+    const uint32_t d4 = uint32_t(uint16_t(toc_[4] - tcnt_ - 1u)) + 1u;
+    minTicks = std::min(minTicks, std::min(d0, std::min(d1, std::min(d2, std::min(d3, d4)))));
+    ticksUntilTimer_ = minTicks;
+}
+
 uint8_t Cpu68hc11::read8(uint16_t addr) {
+    if (ramBase_ == 0u) {
+        if (standardMap_) {
+            if (addr < 512u) return ram_[addr];
+            if ((config_ & 0x01u) != 0u && uint32_t(addr - 0xB600u) < 512u) return eeprom_[addr - 0xB600u];
+            if (fastRom_ != nullptr && addr >= 0x8000u) return fastRom_[addr - 0x8000u];
+            if (uint32_t(addr - 0x1000u) < 0x40u) return readReg(uint8_t(addr - 0x1000u));
+        }
+        if (regBase_ == 0u && addr < 512u) {
+            if (addr >= 0x40u) return ram_[addr];
+            return readReg(uint8_t(addr));
+        }
+    }
     if (uint32_t(addr - ramBase_) < 512u && uint32_t(addr - regBase_) >= 0x40u) {
         return ram_[addr - ramBase_];
     }
@@ -233,6 +272,30 @@ uint8_t Cpu68hc11::read8(uint16_t addr) {
 }
 
 void Cpu68hc11::write8(uint16_t addr, uint8_t val) {
+    if (ramBase_ == 0u) {
+        if (standardMap_) {
+            if (addr < 512u) {
+                ram_[addr] = val;
+                return;
+            }
+            if (fastDac_ != nullptr && (addr & 0xFF00u) == 0x4000u) {
+                fastDac_[addr & 0x0Fu] = uint16_t((uint16_t(val) << 4) | ((addr >> 4) & 0x0Fu));
+                return;
+            }
+            if (uint32_t(addr - 0x1000u) < 0x40u) {
+                writeReg(uint8_t(addr - 0x1000u), val);
+                return;
+            }
+        }
+        if (regBase_ == 0u && addr < 512u) {
+            if (addr >= 0x40u) {
+                ram_[addr] = val;
+                return;
+            }
+            writeReg(uint8_t(addr), val);
+            return;
+        }
+    }
     if (uint32_t(addr - regBase_) < 0x40u) {
         writeReg(uint8_t(addr - regBase_), val);
         return;
@@ -267,12 +330,32 @@ void Cpu68hc11::write8(uint16_t addr, uint8_t val) {
 }
 
 uint16_t Cpu68hc11::read16(uint16_t addr) {
+    if (ramBase_ == 0u) {
+        if ((standardMap_ && addr < 511u) || (regBase_ == 0u && uint32_t(addr - 0x40u) < 447u)) {
+            return static_cast<uint16_t>((uint16_t(ram_[addr]) << 8) | ram_[addr + 1u]);
+        }
+        if (standardMap_) {
+            if ((config_ & 0x01u) != 0u && uint32_t(addr - 0xB600u) < 511u) {
+                const uint16_t off = uint16_t(addr - 0xB600u);
+                return static_cast<uint16_t>((uint16_t(eeprom_[off]) << 8) | eeprom_[off + 1u]);
+            }
+            if (fastRom_ != nullptr && addr >= 0x8000u && addr < 0xFFFFu && uint32_t(addr - 0xB5FFu) >= 513u) {
+                const uint16_t off = uint16_t(addr - 0x8000u);
+                return static_cast<uint16_t>((uint16_t(fastRom_[off]) << 8) | fastRom_[off + 1u]);
+            }
+        }
+    }
     uint8_t hi = read8(addr);
     uint8_t lo = read8(uint16_t(addr + 1));
     return static_cast<uint16_t>((uint16_t(hi) << 8) | lo);
 }
 
 void Cpu68hc11::write16(uint16_t addr, uint16_t val) {
+    if (ramBase_ == 0u && ((standardMap_ && addr < 511u) || (regBase_ == 0u && uint32_t(addr - 0x40u) < 447u))) {
+        ram_[addr] = uint8_t(val >> 8);
+        ram_[addr + 1u] = uint8_t(val & 0xFF);
+        return;
+    }
     write8(addr, uint8_t(val >> 8));
     write8(uint16_t(addr + 1), uint8_t(val & 0xFF));
 }
@@ -353,6 +436,7 @@ uint8_t Cpu68hc11::readReg(uint8_t off) {
             if (scsrReadWhileRdrf_) {
                 scsr_ &= uint8_t(~0x3E); // Clear RDRF, IDLE, OR, NF, FE
                 scsrReadWhileRdrf_ = false;
+                refreshSciIrq();
             }
             return scdrRx_;
         }
@@ -404,23 +488,28 @@ void Cpu68hc11::writeReg(uint8_t off, uint8_t val) {
         case 0x0B: applyCforc(val); break;
         case 0x0C: oc1m_ = val; break;
         case 0x0D: oc1d_ = val; break;
-        case 0x16: toc_[0] = uint16_t((uint16_t(val) << 8) | (toc_[0] & 0xFF)); break;
-        case 0x17: toc_[0] = uint16_t((toc_[0] & 0xFF00) | val); break;
-        case 0x18: toc_[1] = uint16_t((uint16_t(val) << 8) | (toc_[1] & 0xFF)); break;
-        case 0x19: toc_[1] = uint16_t((toc_[1] & 0xFF00) | val); break;
-        case 0x1A: toc_[2] = uint16_t((uint16_t(val) << 8) | (toc_[2] & 0xFF)); break;
-        case 0x1B: toc_[2] = uint16_t((toc_[2] & 0xFF00) | val); break;
-        case 0x1C: toc_[3] = uint16_t((uint16_t(val) << 8) | (toc_[3] & 0xFF)); break;
-        case 0x1D: toc_[3] = uint16_t((toc_[3] & 0xFF00) | val); break;
-        case 0x1E: toc_[4] = uint16_t((uint16_t(val) << 8) | (toc_[4] & 0xFF)); break;
-        case 0x1F: toc_[4] = uint16_t((toc_[4] & 0xFF00) | val); break;
+        case 0x16: toc_[0] = uint16_t((uint16_t(val) << 8) | (toc_[0] & 0xFF)); ticksUntilTimer_ = 0; break;
+        case 0x17: toc_[0] = uint16_t((toc_[0] & 0xFF00) | val); ticksUntilTimer_ = 0; break;
+        case 0x18: toc_[1] = uint16_t((uint16_t(val) << 8) | (toc_[1] & 0xFF)); ticksUntilTimer_ = 0; break;
+        case 0x19: toc_[1] = uint16_t((toc_[1] & 0xFF00) | val); ticksUntilTimer_ = 0; break;
+        case 0x1A: toc_[2] = uint16_t((uint16_t(val) << 8) | (toc_[2] & 0xFF)); ticksUntilTimer_ = 0; break;
+        case 0x1B: toc_[2] = uint16_t((toc_[2] & 0xFF00) | val); ticksUntilTimer_ = 0; break;
+        case 0x1C: toc_[3] = uint16_t((uint16_t(val) << 8) | (toc_[3] & 0xFF)); ticksUntilTimer_ = 0; break;
+        case 0x1D: toc_[3] = uint16_t((toc_[3] & 0xFF00) | val); ticksUntilTimer_ = 0; break;
+        case 0x1E: toc_[4] = uint16_t((uint16_t(val) << 8) | (toc_[4] & 0xFF)); ticksUntilTimer_ = 0; break;
+        case 0x1F: toc_[4] = uint16_t((toc_[4] & 0xFF00) | val); ticksUntilTimer_ = 0; break;
         case 0x20: tctl1_ = val; break;
         case 0x21: tctl2_ = val; break;
         case 0x22: tmsk1_ = val; break;
         case 0x23: tflg1_ &= uint8_t(~val); break; // Write-1-to-clear!
-        case 0x24: tmsk2_ = val; break;
+        case 0x24: tmsk2_ = val; ticksUntilTimer_ = 0; break;
         case 0x25: tflg2_ &= uint8_t(~val); break; // Write-1-to-clear!
-        case 0x26: pactl_ = val; break;
+        case 0x26: {
+            pactl_ = val;
+            static constexpr uint32_t kRtiPeriods[4] = { 8192, 16384, 32768, 65536 };
+            rtiPeriod_ = kRtiPeriods[pactl_ & 0x03u];
+            break;
+        }
         case 0x27: pacnt_ = val; break;
         case 0x28: spcr_ = val; break;
         case 0x29: break; // SPSR read-only
@@ -443,14 +532,11 @@ void Cpu68hc11::writeReg(uint8_t off, uint8_t val) {
         }
         case 0x2B: baud_ = val; break;
         case 0x2C: sccr1_ = val; break;
-        case 0x2D: sccr2_ = val; break;
+        case 0x2D: sccr2_ = val; refreshSciIrq(); break;
         case 0x2F: { // SCDR write (TX)
-            if (scsrReadWhileTdre_) {
-                scsr_ &= uint8_t(~0xC0); // Clear TDRE & TC
-                scsrReadWhileTdre_ = false;
-            } else {
-                scsr_ &= uint8_t(~0xC0);
-            }
+            scsrReadWhileTdre_ = false;
+            scsr_ &= uint8_t(~0xC0);
+            refreshSciIrq();
             scdrTxPending_ = val;
             scdrTxActive_ = true;
             // 10 bit-times per byte (1 start + 8 data + 1 stop)
@@ -504,6 +590,7 @@ void Cpu68hc11::writeReg(uint8_t off, uint8_t val) {
             initReg_ = val;
             ramBase_ = uint16_t(uint16_t(val & 0xF0) << 8);
             regBase_ = uint16_t(uint16_t(val & 0x0F) << 12);
+            standardMap_ = (ramBase_ == 0x0000u && regBase_ == 0x1000u);
             break;
         }
         case 0x3F: config_ = val; break;
@@ -580,6 +667,7 @@ void Cpu68hc11::sciReceiveByte(uint8_t byte) {
     // right after each received byte when RXD returns to idle!
     scsr_ |= 0x30; // RDRF (0x20) | IDLE (0x10)
     scsrReadWhileRdrf_ = false;
+    refreshSciIrq();
     waiting_ = false;
 }
 
@@ -612,11 +700,19 @@ void Cpu68hc11::triggerInputCapture(uint8_t icNum, bool risingEdge) {
 }
 
 void Cpu68hc11::advancePeripherals(uint32_t cycles) {
+    const uint8_t prBits = tmsk2_ & 0x03u;
+    if (prBits == 0u && cycles < ticksUntilTimer_ && !scdrTxActive_ && rtiAccum_ + cycles < rtiPeriod_) {
+        totalCycles_ += cycles;
+        tcnt_ = uint16_t(tcnt_ + cycles);
+        ticksUntilTimer_ -= cycles;
+        rtiAccum_ += cycles;
+        return;
+    }
+
     uint64_t startCycle = totalCycles_;
     totalCycles_ += cycles;
 
     // 1. Timer TCNT + Output Compare OC1..OC5 + TOI
-    const uint8_t prBits = tmsk2_ & 0x03u;
     static constexpr uint8_t kPrShift[4] = { 0, 2, 3, 4 };
     const uint8_t prShift = kPrShift[prBits];
     const uint32_t prescale = 1u << prShift;
@@ -673,14 +769,13 @@ void Cpu68hc11::advancePeripherals(uint32_t cycles) {
                 applyOutputComparePin(firedMask, evCycle, false);
             }
         }
+        recomputeTimerHorizon();
     }
 
     // 2. Real-Time Interrupt (RTI)
-    static constexpr uint32_t kRtiPeriods[4] = { 8192, 16384, 32768, 65536 };
-    uint32_t rtiPeriod = kRtiPeriods[pactl_ & 0x03];
     rtiAccum_ += cycles;
-    if (rtiAccum_ >= rtiPeriod) {
-        rtiAccum_ %= rtiPeriod;
+    if (rtiAccum_ >= rtiPeriod_) {
+        rtiAccum_ %= rtiPeriod_;
         tflg2_ |= 0x40; // RTIF
     }
 
@@ -691,6 +786,7 @@ void Cpu68hc11::advancePeripherals(uint32_t cycles) {
             scdrTxActive_ = false;
             scsr_ |= 0xC0; // TDRE=1, TC=1
             scsrReadWhileTdre_ = false;
+            refreshSciIrq();
             uint8_t txByte = scdrTxPending_;
             if (cb_.sciTxByte) {
                 cb_.sciTxByte(txByte);
@@ -733,9 +829,8 @@ bool Cpu68hc11::servicePendingInterrupt() {
         return true;
     }
     if (ccr_ & CCR_I) return false;
-    if (!irqLine_ && !(tmsk1_ & tflg1_) && !((tmsk2_ & tflg2_) & 0xF0u) &&
-        !((spcr_ & spsr_) & 0x80u) && !((sccr2_ & scsr_) & 0xC0u) &&
-        !((sccr2_ & 0x20u) && (scsr_ & 0x28u)) && !((sccr2_ & 0x10u) && (scsr_ & 0x10u))) {
+    const uint8_t maskedFlags = uint8_t((tmsk1_ & tflg1_) | ((tmsk2_ & tflg2_) & 0xF0u) | ((spcr_ & spsr_) & 0x80u));
+    if (maskedFlags == 0u && !sciIrqPending_ && !irqLine_) {
         return false;
     }
 
@@ -796,7 +891,11 @@ uint32_t Cpu68hc11::step() {
         return 4;
     }
 
-    if (servicePendingInterrupt()) {
+    const bool hasUnmaskedIrq = xirqLine_
+        || ((ccr_ & CCR_I) == 0u
+            && ((((tmsk1_ & tflg1_) | ((tmsk2_ & tflg2_) & 0xF0u) | ((spcr_ & spsr_) & 0x80u)) != 0u)
+                || sciIrqPending_ || irqLine_));
+    if (hasUnmaskedIrq && servicePendingInterrupt()) {
         return 14;
     }
 
@@ -817,29 +916,120 @@ uint32_t Cpu68hc11::step() {
         cyc = execBase(op);
     }
 
+    if ((tmsk2_ & 0x03u) == 0u && cyc < ticksUntilTimer_ && !scdrTxActive_ && rtiAccum_ + cyc < rtiPeriod_) {
+        totalCycles_ += cyc;
+        tcnt_ = uint16_t(tcnt_ + cyc);
+        ticksUntilTimer_ -= cyc;
+        rtiAccum_ += cyc;
+        return cyc;
+    }
     advancePeripherals(cyc);
     return cyc;
 }
 
+void Cpu68hc11::catchUpIdle(Cpu68hc11& slave, uint64_t targetCycles) {
+    while (slave.totalCycles_ < targetCycles) {
+        const bool canFastSpin = (slave.pc_ == 0xB61Fu)
+            && ((slave.config_ & 0x01u) != 0u)
+            && (slave.regBase_ == 0u)
+            && ((slave.spsr_ & 0x80u) == 0u)
+            && ((slave.tmsk2_ & 0x03u) == 0u)
+            && !slave.scdrTxActive_
+            && !slave.stopped_
+            && !slave.waiting_
+            && !slave.xirqLine_
+            && (((slave.ccr_ & CCR_I) != 0u)
+                || ((((slave.tmsk1_ & slave.tflg1_) | ((slave.tmsk2_ & slave.tflg2_) & 0xF0u)
+                    | ((slave.spcr_ & slave.spsr_) & 0x80u)) == 0u)
+                    && !slave.sciIrqPending_ && !slave.irqLine_))
+            && (slave.eeprom_[0x1Fu] == 0x7Du)
+            && (slave.eeprom_[0x20u] == 0x00u)
+            && (slave.eeprom_[0x21u] == 0x29u)
+            && (slave.eeprom_[0x22u] == 0x2Au)
+            && (slave.eeprom_[0x23u] == 0xFBu);
+        if (canFastSpin && slave.ticksUntilTimer_ > 9u && slave.rtiAccum_ + 9u < slave.rtiPeriod_) {
+            const uint32_t remTarget = static_cast<uint32_t>(
+                std::min<uint64_t>(targetCycles - slave.totalCycles_, 0xFFFFFFFFull));
+            const uint32_t maxTimer = slave.ticksUntilTimer_ - 1u;
+            const uint32_t maxRti = slave.rtiPeriod_ - slave.rtiAccum_ - 1u;
+            const uint32_t loops = std::min(remTarget, std::min(maxTimer, maxRti)) / 9u;
+            if (loops > 0u) {
+                const uint32_t adv = loops * 9u;
+                const uint8_t zBit = (slave.spsr_ == 0u) ? CCR_Z : 0u;
+                slave.ccr_ = uint8_t((slave.ccr_ & uint8_t(~(CCR_N | CCR_Z | CCR_V | CCR_C))) | zBit);
+                slave.totalCycles_ += adv;
+                slave.tcnt_ = uint16_t(slave.tcnt_ + adv);
+                slave.ticksUntilTimer_ -= adv;
+                slave.rtiAccum_ += adv;
+                if (slave.totalCycles_ >= targetCycles) {
+                    return;
+                }
+            }
+        }
+        slave.step();
+    }
+}
+
+void Cpu68hc11::runLockstep(Cpu68hc11& master, Cpu68hc11& slave, uint64_t targetMaster) {
+    while (master.totalCycles_ < targetMaster) {
+        master.step();
+        if ((slave.spsr_ & 0x80u) != 0u || (slave.pc_ != 0xB61Fu && slave.pc_ != 0xB622u)) {
+            catchUpIdle(slave, master.totalCycles_);
+        }
+    }
+    catchUpIdle(slave, master.totalCycles_);
+}
+
 uint8_t Cpu68hc11::fetch8() {
+    if ((config_ & 0x01u) != 0u && uint32_t(pc_ - 0xB600u) < 512u) {
+        return eeprom_[pc_++ - 0xB600u];
+    }
+    if (fastRom_ != nullptr && pc_ >= 0x8000u) {
+        return fastRom_[pc_++ - 0x8000u];
+    }
+    if (ramBase_ == 0u && ((standardMap_ && pc_ < 512u) || (regBase_ == 0u && uint32_t(pc_ - 0x40u) < 448u))) {
+        return ram_[pc_++];
+    }
     uint8_t v = read8(pc_);
     ++pc_;
     return v;
 }
 
 uint16_t Cpu68hc11::fetch16() {
+    if ((config_ & 0x01u) != 0u && uint32_t(pc_ - 0xB600u) < 511u) {
+        const uint16_t off = uint16_t(pc_ - 0xB600u);
+        pc_ = uint16_t(pc_ + 2u);
+        return static_cast<uint16_t>((uint16_t(eeprom_[off]) << 8) | eeprom_[off + 1u]);
+    }
+    if (fastRom_ != nullptr && pc_ >= 0x8000u && pc_ < 0xFFFFu && uint32_t(pc_ - 0xB5FFu) >= 513u) {
+        const uint16_t off = uint16_t(pc_ - 0x8000u);
+        pc_ = uint16_t(pc_ + 2u);
+        return static_cast<uint16_t>((uint16_t(fastRom_[off]) << 8) | fastRom_[off + 1u]);
+    }
+    if (ramBase_ == 0u && ((standardMap_ && pc_ < 511u) || (regBase_ == 0u && uint32_t(pc_ - 0x40u) < 447u))) {
+        const uint16_t off = pc_;
+        pc_ = uint16_t(pc_ + 2u);
+        return static_cast<uint16_t>((uint16_t(ram_[off]) << 8) | ram_[off + 1u]);
+    }
     uint8_t hi = fetch8();
     uint8_t lo = fetch8();
     return static_cast<uint16_t>((uint16_t(hi) << 8) | lo);
 }
 
 void Cpu68hc11::push8(uint8_t v) {
+    if (ramBase_ == 0u && ((standardMap_ && sp_ < 512u) || (regBase_ == 0u && uint32_t(sp_ - 0x40u) < 448u))) {
+        ram_[sp_--] = v;
+        return;
+    }
     write8(sp_, v);
     --sp_;
 }
 
 uint8_t Cpu68hc11::pull8() {
     ++sp_;
+    if (ramBase_ == 0u && ((standardMap_ && sp_ < 512u) || (regBase_ == 0u && uint32_t(sp_ - 0x40u) < 448u))) {
+        return ram_[sp_];
+    }
     return read8(sp_);
 }
 
@@ -855,73 +1045,76 @@ uint16_t Cpu68hc11::pull16() {
 }
 
 void Cpu68hc11::setFlag(uint8_t mask, bool cond) {
-    if (cond) ccr_ |= mask;
-    else      ccr_ &= uint8_t(~mask);
+    const uint8_t bit = cond ? mask : 0u;
+    ccr_ = uint8_t((ccr_ & uint8_t(~mask)) | bit);
 }
 
 void Cpu68hc11::setNZ8(uint8_t v) {
-    setFlag(CCR_N, (v & 0x80) != 0);
-    setFlag(CCR_Z, v == 0);
+    const uint8_t nBit = (v & 0x80u) != 0u ? CCR_N : 0u;
+    const uint8_t zBit = (v == 0u) ? CCR_Z : 0u;
+    ccr_ = uint8_t((ccr_ & uint8_t(~(CCR_N | CCR_Z))) | nBit | zBit);
 }
 
 void Cpu68hc11::setNZ16(uint16_t v) {
-    setFlag(CCR_N, (v & 0x8000) != 0);
-    setFlag(CCR_Z, v == 0);
+    const uint8_t nBit = (v & 0x8000u) != 0u ? CCR_N : 0u;
+    const uint8_t zBit = (v == 0u) ? CCR_Z : 0u;
+    ccr_ = uint8_t((ccr_ & uint8_t(~(CCR_N | CCR_Z))) | nBit | zBit);
 }
 
 void Cpu68hc11::setNZV0_8(uint8_t v) {
-    setNZ8(v);
-    setFlag(CCR_V, false);
+    const uint8_t nBit = (v & 0x80u) != 0u ? CCR_N : 0u;
+    const uint8_t zBit = (v == 0u) ? CCR_Z : 0u;
+    ccr_ = uint8_t((ccr_ & uint8_t(~(CCR_N | CCR_Z | CCR_V))) | nBit | zBit);
 }
 
 void Cpu68hc11::setNZV0_16(uint16_t v) {
-    setNZ16(v);
-    setFlag(CCR_V, false);
+    const uint8_t nBit = (v & 0x8000u) != 0u ? CCR_N : 0u;
+    const uint8_t zBit = (v == 0u) ? CCR_Z : 0u;
+    ccr_ = uint8_t((ccr_ & uint8_t(~(CCR_N | CCR_Z | CCR_V))) | nBit | zBit);
 }
 
 uint8_t Cpu68hc11::aluAdd8(uint8_t a, uint8_t b, uint8_t c) {
-    uint16_t r = uint16_t(a) + uint16_t(b) + uint16_t(c);
-    uint8_t res = uint8_t(r & 0xFF);
-    bool h = (((a & 0x0F) + (b & 0x0F) + c) & 0x10) != 0;
-    bool v = ((~(a ^ b) & (a ^ res)) & 0x80) != 0;
-    setFlag(CCR_H, h);
-    setFlag(CCR_N, (res & 0x80) != 0);
-    setFlag(CCR_Z, res == 0);
-    setFlag(CCR_V, v);
-    setFlag(CCR_C, (r & 0x100) != 0);
+    const uint16_t r = uint16_t(a) + uint16_t(b) + uint16_t(c);
+    const uint8_t res = uint8_t(r & 0xFFu);
+    const uint8_t hBit = (((a & 0x0Fu) + (b & 0x0Fu) + c) & 0x10u) != 0u ? CCR_H : 0u;
+    const uint8_t nBit = (res & 0x80u) != 0u ? CCR_N : 0u;
+    const uint8_t zBit = (res == 0u) ? CCR_Z : 0u;
+    const uint8_t vBit = ((~(a ^ b) & (a ^ res)) & 0x80u) != 0u ? CCR_V : 0u;
+    const uint8_t cBit = (r & 0x100u) != 0u ? CCR_C : 0u;
+    ccr_ = uint8_t((ccr_ & uint8_t(~(CCR_H | CCR_N | CCR_Z | CCR_V | CCR_C))) | hBit | nBit | zBit | vBit | cBit);
     return res;
 }
 
 uint8_t Cpu68hc11::aluSub8(uint8_t a, uint8_t b, uint8_t c) {
-    uint16_t r = uint16_t(a) - uint16_t(b) - uint16_t(c);
-    uint8_t res = uint8_t(r & 0xFF);
-    bool v = (((a ^ b) & (a ^ res)) & 0x80) != 0;
-    setFlag(CCR_N, (res & 0x80) != 0);
-    setFlag(CCR_Z, res == 0);
-    setFlag(CCR_V, v);
-    setFlag(CCR_C, (r & 0x100) != 0);
+    const uint16_t r = uint16_t(a) - uint16_t(b) - uint16_t(c);
+    const uint8_t res = uint8_t(r & 0xFFu);
+    const uint8_t nBit = (res & 0x80u) != 0u ? CCR_N : 0u;
+    const uint8_t zBit = (res == 0u) ? CCR_Z : 0u;
+    const uint8_t vBit = (((a ^ b) & (a ^ res)) & 0x80u) != 0u ? CCR_V : 0u;
+    const uint8_t cBit = (r & 0x100u) != 0u ? CCR_C : 0u;
+    ccr_ = uint8_t((ccr_ & uint8_t(~(CCR_N | CCR_Z | CCR_V | CCR_C))) | nBit | zBit | vBit | cBit);
     return res;
 }
 
 uint16_t Cpu68hc11::aluAdd16(uint16_t a, uint16_t b) {
-    uint32_t r = uint32_t(a) + uint32_t(b);
-    uint16_t res = uint16_t(r & 0xFFFF);
-    bool v = ((~(a ^ b) & (a ^ res)) & 0x8000) != 0;
-    setFlag(CCR_N, (res & 0x8000) != 0);
-    setFlag(CCR_Z, res == 0);
-    setFlag(CCR_V, v);
-    setFlag(CCR_C, (r & 0x10000u) != 0);
+    const uint32_t r = uint32_t(a) + uint32_t(b);
+    const uint16_t res = uint16_t(r & 0xFFFFu);
+    const uint8_t nBit = (res & 0x8000u) != 0u ? CCR_N : 0u;
+    const uint8_t zBit = (res == 0u) ? CCR_Z : 0u;
+    const uint8_t vBit = ((~(a ^ b) & (a ^ res)) & 0x8000u) != 0u ? CCR_V : 0u;
+    const uint8_t cBit = (r & 0x10000u) != 0u ? CCR_C : 0u;
+    ccr_ = uint8_t((ccr_ & uint8_t(~(CCR_N | CCR_Z | CCR_V | CCR_C))) | nBit | zBit | vBit | cBit);
     return res;
 }
 
 uint16_t Cpu68hc11::aluSub16(uint16_t a, uint16_t b) {
-    uint32_t r = uint32_t(a) - uint32_t(b);
-    uint16_t res = uint16_t(r & 0xFFFF);
-    bool v = (((a ^ b) & (a ^ res)) & 0x8000) != 0;
-    setFlag(CCR_N, (res & 0x8000) != 0);
-    setFlag(CCR_Z, res == 0);
-    setFlag(CCR_V, v);
-    setFlag(CCR_C, (r & 0x10000u) != 0);
+    const uint32_t r = uint32_t(a) - uint32_t(b);
+    const uint16_t res = uint16_t(r & 0xFFFFu);
+    const uint8_t nBit = (res & 0x8000u) != 0u ? CCR_N : 0u;
+    const uint8_t zBit = (res == 0u) ? CCR_Z : 0u;
+    const uint8_t vBit = (((a ^ b) & (a ^ res)) & 0x8000u) != 0u ? CCR_V : 0u;
+    const uint8_t cBit = (r & 0x10000u) != 0u ? CCR_C : 0u;
+    ccr_ = uint8_t((ccr_ & uint8_t(~(CCR_N | CCR_Z | CCR_V | CCR_C))) | nBit | zBit | vBit | cBit);
     return res;
 }
 

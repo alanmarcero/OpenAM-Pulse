@@ -1,5 +1,8 @@
 # OpenAM-Pulse changes
 
+## 1.4.0
+- Reduced polyphonic real-time CPU load through `MC68HC11E1` Slave `$B61F` SPI poll-loop fast-forwarding, zero-base SRAM and internal EEPROM `$B600..$B7FF` fast memory paths, single-test IRQ and timer-horizon gating, branchless CCR updates, and joint Jacobian inversion with vectorized 4-stage Padé evaluation in the ZDF transistor ladder filter.
+
 ## 1.3.8
 - Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `68HC11` direct internal-RAM fast-memory pointers across the polyphonic rack, added bounded audio-thread lock spin-retry, and moved state serialization compression outside `hwMutex_`.
 

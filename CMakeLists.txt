@@ -149,6 +149,17 @@ if(PULSE_BUILD_PLUGIN)
         JUCE_VST3_CAN_REPLACE_VST2=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
         JUCE_REPORT_APP_USAGE=0)
+    add_library(pulse_opt_flags INTERFACE)
+    if(MSVC)
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_compile_options(pulse_opt_flags INTERFACE $<$<NOT:$<CONFIG:Debug>>:/O2 /clang:-O3>)
+        else()
+            target_compile_options(pulse_opt_flags INTERFACE $<$<NOT:$<CONFIG:Debug>>:/O2>)
+        endif()
+    else()
+        target_compile_options(pulse_opt_flags INTERFACE $<$<NOT:$<CONFIG:Debug>>:-O3>)
+    endif()
+
     target_link_libraries(OpenAMPulse
         PRIVATE
             pulse_core
@@ -156,7 +167,8 @@ if(PULSE_BUILD_PLUGIN)
             juce::juce_audio_utils
             juce::juce_gui_extra
         PUBLIC
-            juce::juce_recommended_config_flags)
+            juce::juce_recommended_config_flags
+            pulse_opt_flags)
 
     openam_configure_audio_drivers(OpenAMPulse)
     openam_attach_low_latency_standalone(OpenAMPulse "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")

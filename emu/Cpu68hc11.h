@@ -73,6 +73,8 @@ public:
     // Execute one instruction (or process bootstrap state if in SpecialBootstrap boot phase).
     // Returns number of E-clock cycles consumed.
     uint32_t step();
+    static void catchUpIdle(Cpu68hc11& slave, uint64_t targetCycles);
+    static void runLockstep(Cpu68hc11& master, Cpu68hc11& slave, uint64_t targetMaster);
 
     // Advance only on-chip timers / SCI / peripherals by `cycles` E-clock ticks
     void advancePeripherals(uint32_t cycles);
@@ -161,14 +163,17 @@ private:
     bool irqLine_ = false;
     bool xirqLine_ = false;
 
-    // Internal 512B RAM & 512B EEPROM ($B600..$B7FF)
-    std::array<uint8_t, 512> ram_{};
-    std::array<uint8_t, 512> eeprom_{};
+    const uint8_t* fastRom_ = nullptr;
+    uint16_t* fastDac_ = nullptr;
+    uint8_t* fastRam_ = nullptr;
+    uint32_t fastRamBase_ = 0;
+    uint32_t fastRamSize_ = 0;
 
     // On-chip peripheral registers (64 bytes, mapped via INIT)
     uint8_t initReg_ = 0x01; // RAM at $0000, Regs at $1000
     uint16_t regBase_ = 0x1000;
     uint16_t ramBase_ = 0x0000;
+    bool standardMap_ = true;
 
     uint8_t portA_ = 0;
     uint8_t pioc_ = 0;
@@ -195,6 +200,8 @@ private:
     uint8_t pactl_ = 0;
     uint8_t pacnt_ = 0;
     uint32_t rtiAccum_ = 0;
+    uint32_t rtiPeriod_ = 8192;
+    uint32_t ticksUntilTimer_ = 0;
 
     // SPI subsystem
     uint8_t spcr_ = 0;
@@ -214,6 +221,9 @@ private:
     int32_t sciTxCountdown_ = 0;
     bool scsrReadWhileRdrf_ = false;
     bool scsrReadWhileTdre_ = false;
+    bool sciIrqPending_ = false;
+    void refreshSciIrq() noexcept;
+    void recomputeTimerHorizon() noexcept;
 
     // ADC subsystem
     uint8_t adctl_ = 0;
@@ -229,12 +239,9 @@ private:
     uint8_t hprio_ = 0x05;
     uint8_t config_ = 0x0F;
 
+    std::array<uint8_t, 512> ram_{};
+    std::array<uint8_t, 512> eeprom_{};
     BusCallbacks cb_;
-    const uint8_t* fastRom_ = nullptr;
-    uint16_t* fastDac_ = nullptr;
-    uint8_t* fastRam_ = nullptr;
-    uint32_t fastRamBase_ = 0;
-    uint32_t fastRamSize_ = 0;
 
     // Internal register read/write
     uint8_t readReg(uint8_t offset);
