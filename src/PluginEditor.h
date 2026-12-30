@@ -54,6 +54,7 @@ private:
     suite::UiTheme uiTheme_ = suite::UiTheme::Original;
     bool qwertyEnabled_ = false;
     bool showHoverBar_ = true;
+    bool wasLearning_ = false;
     bool dragHover_ = false;
     std::array<bool, 128> qwertyDown_{};
 

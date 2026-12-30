@@ -2,6 +2,7 @@
 #pragma once
 
 #include "AnalogUnisonEnsemble.h"
+#include "MidiCcMapping.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <algorithm>
@@ -115,8 +116,15 @@ struct AnalogUnisonParamRefs
     std::atomic<float> *spread = nullptr;
     std::atomic<float> *body = nullptr;
     std::atomic<float> *vintage = nullptr;
+    const MidiCcMapping::Entry *ccOn = nullptr;
+    const MidiCcMapping::Entry *ccModel = nullptr;
+    const MidiCcMapping::Entry *ccVoices = nullptr;
+    const MidiCcMapping::Entry *ccDetune = nullptr;
+    const MidiCcMapping::Entry *ccSpread = nullptr;
+    const MidiCcMapping::Entry *ccBody = nullptr;
+    const MidiCcMapping::Entry *ccVintage = nullptr;
 
-    void bind(juce::AudioProcessorValueTreeState &apvts) noexcept
+    void bind(juce::AudioProcessorValueTreeState &apvts, const MidiCcMapping *cc = nullptr) noexcept
     {
         on = apvts.getRawParameterValue(kParamUnisonOn);
         model = apvts.getRawParameterValue(kParamUnisonModel);
@@ -125,18 +133,41 @@ struct AnalogUnisonParamRefs
         spread = apvts.getRawParameterValue(kParamUnisonSpread);
         body = apvts.getRawParameterValue(kParamUnisonBody);
         vintage = apvts.getRawParameterValue(kParamUnisonVintage);
+        ccOn = nullptr;
+        ccModel = nullptr;
+        ccVoices = nullptr;
+        ccDetune = nullptr;
+        ccSpread = nullptr;
+        ccBody = nullptr;
+        ccVintage = nullptr;
+        if (cc != nullptr) {
+            ccOn = cc->findEntry(kParamUnisonOn);
+            ccModel = cc->findEntry(kParamUnisonModel);
+            ccVoices = cc->findEntry(kParamUnisonVoices);
+            ccDetune = cc->findEntry(kParamUnisonDetune);
+            ccSpread = cc->findEntry(kParamUnisonSpread);
+            ccBody = cc->findEntry(kParamUnisonBody);
+            ccVintage = cc->findEntry(kParamUnisonVintage);
+        }
     }
 
     AnalogUnisonEnsemble::Params read() const noexcept
     {
+        auto loadVal = [](const MidiCcMapping::Entry *entry, const std::atomic<float> *raw, float defVal) noexcept {
+            if (entry != nullptr)
+                return MidiCcMapping::valueForEntry(entry);
+            if (raw == nullptr)
+                return defVal;
+            return raw->load(std::memory_order_relaxed);
+        };
         AnalogUnisonEnsemble::Params p;
-        p.enabled = (on != nullptr) && (on->load(std::memory_order_relaxed) >= 0.5f);
-        p.model = (model != nullptr) ? std::clamp(static_cast<int>(std::lround(model->load(std::memory_order_relaxed))), 0, 2) : 1;
-        p.voices = (voices != nullptr) ? std::clamp(static_cast<int>(std::lround(voices->load(std::memory_order_relaxed))), 2, 12) : 4;
-        p.detuneCents = (detune != nullptr) ? std::clamp(detune->load(std::memory_order_relaxed), 0.0f, 50.0f) : 14.0f;
-        p.spread = (spread != nullptr) ? std::clamp(spread->load(std::memory_order_relaxed) * 0.01f, 0.0f, 1.0f) : 0.75f;
-        p.body = (body != nullptr) ? std::clamp(body->load(std::memory_order_relaxed) * 0.01f, 0.0f, 1.0f) : 1.0f;
-        p.vintage = (vintage != nullptr) ? std::clamp(vintage->load(std::memory_order_relaxed) * 0.01f, 0.0f, 1.0f) : 1.0f;
+        p.enabled = loadVal(ccOn, on, 0.0f) >= 0.5f;
+        p.model = std::clamp(static_cast<int>(std::lround(loadVal(ccModel, model, 1.0f))), 0, 2);
+        p.voices = std::clamp(static_cast<int>(std::lround(loadVal(ccVoices, voices, 4.0f))), 2, 12);
+        p.detuneCents = std::clamp(loadVal(ccDetune, detune, 14.0f), 0.0f, 50.0f);
+        p.spread = std::clamp(loadVal(ccSpread, spread, 75.0f) * 0.01f, 0.0f, 1.0f);
+        p.body = std::clamp(loadVal(ccBody, body, 100.0f) * 0.01f, 0.0f, 1.0f);
+        p.vintage = std::clamp(loadVal(ccVintage, vintage, 100.0f) * 0.01f, 0.0f, 1.0f);
         return p;
     }
 };
@@ -220,6 +251,7 @@ public:
     }
 
     void setScrollWheelEnabled(bool enabled) noexcept { scrollEnabled_ = enabled; }
+    void setMidiCcMapping(const MidiCcMapping *cc) noexcept { refs_.bind(apvts_, cc); }
     bool isUnisonEnabled() const noexcept { return cached_.enabled; }
     int unisonModel() const noexcept { return cached_.model; }
 

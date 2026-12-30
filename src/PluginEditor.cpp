@@ -52,8 +52,16 @@ OpenAmPulseEditor::OpenAmPulseEditor(OpenAmPulseProcessor& proc)
         setEditorExpanded(expanded);
     };
     panel_.onHoverInfo = [this](const juce::String& n, const juce::String& v, int cc, bool lck, bool lrn, const juce::String& d) {
-        if (n.isEmpty()) hoverBar_.clearInfo();
-        else             hoverBar_.setInfo(n, v, cc, lck, lrn, d);
+        if (processor_.midiCc().isLearning()) {
+            hoverBar_.setInfo(processor_.midiCc().learningDisplayName(), "", -1, false, true,
+                              "Listening for incoming MIDI CC (Esc or click banner to cancel)");
+            return;
+        }
+        if (n.isEmpty()) {
+            hoverBar_.clearInfo();
+            return;
+        }
+        hoverBar_.setInfo(n, v, cc, lck, lrn, d);
     };
 
     suite::SuiteToolbar::Callbacks cb;
@@ -326,6 +334,15 @@ void OpenAmPulseEditor::toggleExtendedSettingsOverlay() {
 }
 
 void OpenAmPulseEditor::timerCallback() {
+    if (processor_.midiCc().isLearning()) {
+        hoverBar_.setInfo(processor_.midiCc().learningDisplayName(), "", -1, false, true,
+                          "Listening for incoming MIDI CC (Esc or click banner to cancel)");
+        wasLearning_ = true;
+    }
+    if (!processor_.midiCc().isLearning() && wasLearning_) {
+        wasLearning_ = false;
+        hoverBar_.clearInfo();
+    }
     if (!suiteToolbar_) return;
     const auto s = processor_.getUiSnapshot();
     suiteToolbar_->setPatchDisplay(processor_.getActivePatchDisplayName(), processor_.isPatchDirty());
@@ -427,6 +444,7 @@ void OpenAmPulseEditor::focusLost(FocusChangeType /*cause*/) {
 bool OpenAmPulseEditor::keyPressed(const juce::KeyPress& key) {
     if (juce::Component::getCurrentlyModalComponent() != nullptr) return false;
     if (key == juce::KeyPress::escapeKey) {
+        if (processor_.midiCc().isLearning()) { processor_.midiCc().cancelLearn(); return true; }
         releaseAllQwertyNotes();
         panel_.releaseActiveMouseInteractions();
         if (patchBrowser_ != nullptr) { setBrowserOverlayVisible(false); return true; }

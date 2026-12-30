@@ -294,6 +294,7 @@ PulsePanel::PulsePanel(OpenAmPulseProcessor& proc)
       unisonStrip_(proc.apvts(), makePulseUnisonTheme())
 {
     setOpaque(true);
+    unisonStrip_.setMidiCcMapping(&proc.midiCc());
     unisonStrip_.onParamContextMenu = [this](const juce::String& pid, juce::Component& anchor, const juce::MouseEvent&) {
         proc_.midiCc().showMenu(pid, anchor);
     };
@@ -2245,11 +2246,15 @@ void PulsePanel::openEditorParamMenu(int slotIdx) {
     menu.addSeparator();
     const juce::String pid(s.apvtsId);
     const bool locked = proc_.midiCc().isLocked(pid);
+    const bool learning = proc_.midiCc().isLearning(pid);
     const int mappedCc = proc_.midiCc().assignment(pid);
     menu.addItem(9001, "Lock Param", true, locked);
-    menu.addItem(9002, proc_.midiCc().isLearning(pid) ? "Cancel MIDI Learn" : "Learn MIDI CC");
+    menu.addItem(9002, learning ? "Cancel MIDI Learn" : "MIDI Learn", true, learning);
     if (mappedCc >= 0)
-        menu.addItem(9003, "Clear MIDI CC (CC " + juce::String(mappedCc) + ")");
+        menu.addItem(9003, "MIDI Unlearn (CC " + juce::String(mappedCc) + ")");
+    juce::PopupMenu ccSub;
+    proc_.midiCc().addMenuItems(ccSub, pid, 10000);
+    menu.addSubMenu("CC Assignment", ccSub);
 
     ++openMenuCount_;
     const auto paramId = s.id;
@@ -2263,19 +2268,25 @@ void PulsePanel::openEditorParamMenu(int slotIdx) {
         if (safeThis == nullptr) return;
         safeThis->openMenuCount_ = std::max(0, safeThis->openMenuCount_ - 1);
         if (safeThis->isDestroying_ || res <= 0) return;
-        if (res == 9001) {
-            safeThis->proc_.midiCc().setLocked(pid, !safeThis->proc_.midiCc().isLocked(pid));
+        if (safeThis->proc_.midiCc().applyLockMenuItem(pid, res, 9001))
             return;
-        }
         if (res == 9002) {
-            if (safeThis->proc_.midiCc().isLearning(pid)) safeThis->proc_.midiCc().cancelLearn();
-            else                                          safeThis->proc_.midiCc().startLearn(pid);
+            if (safeThis->proc_.midiCc().isLearning(pid)) {
+                safeThis->proc_.midiCc().cancelLearn();
+                return;
+            }
+            safeThis->proc_.midiCc().startLearn(pid, safeThis.getComponent());
             return;
         }
         if (res == 9003) {
-            safeThis->proc_.midiCc().assignCc(pid, -1);
+            if (safeThis->proc_.midiCc().assignment(pid) != -1) {
+                safeThis->proc_.midiCc().assignCc(pid, -1);
+                safeThis->proc_.updateHostDisplay(juce::AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+            }
             return;
         }
+        if (safeThis->proc_.midiCc().applyMenuItem(pid, res, 10000, safeThis.getComponent()))
+            return;
         const int chosen = isDiscrete ? (minV + res - 1) : (res - 1000);
         if (chosen == safeThis->snap_.getParamValue(paramId)
             && std::abs(safeThis->proc_.midiCc().valueFor(pid) - float(chosen)) < 1e-4f)
@@ -2714,6 +2725,7 @@ void PulsePanel::mouseDoubleClick(const juce::MouseEvent& e) {
             const auto& s = pulseparams::spec(slot.id);
             if (s.kind == pulseparams::ControlKind::Knob || s.kind == pulseparams::ControlKind::RedKnob) {
                 dragEditorSlot_ = -1;
+                proc_.midiCc().clearOverride(s.apvtsId);
                 beginActiveParamGesture(proc_.apvts().getParameter(s.apvtsId));
                 applyEditorParam(s.id, s.defaultVal);
                 endActiveParamGesture();
@@ -2724,6 +2736,7 @@ void PulsePanel::mouseDoubleClick(const juce::MouseEvent& e) {
 
     if (getMasterKnobRect().expanded(5.0f).contains(lp)) {
         dragMaster_ = false;
+        proc_.midiCc().clearOverride("master_gain");
         beginActiveParamGesture(proc_.apvts().getParameter("master_gain"));
         applyMasterGain(0.90f);
         endActiveParamGesture();
@@ -2738,6 +2751,7 @@ void PulsePanel::mouseDoubleClick(const juce::MouseEvent& e) {
             const auto info = getUpperKnobInfo(actRow, col, page2);
             if (info.paramId != pulseparams::ParamId::Count) {
                 const auto& s = pulseparams::spec(info.paramId);
+                proc_.midiCc().clearOverride(s.apvtsId);
                 beginActiveParamGesture(proc_.apvts().getParameter(s.apvtsId));
                 applyEditorParam(info.paramId, s.defaultVal);
                 endActiveParamGesture();

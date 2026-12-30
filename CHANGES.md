@@ -1,5 +1,9 @@
 # OpenAM-Pulse changes
 
+## 1.4.1
+- Add top-level MIDI Learn / MIDI Unlearn items to every parameter right-click and selector menu (including Analog Unison controls), an in-editor MIDI Learn status and confirmation banner (Esc or click to cancel), and friendly parameter names in the hover info bar while learning.
+- Route MIDI Learn and mapped CCs ahead of inverted Sustain (CC 64) with immediate parameter application (including Analog Unison parameters) while ignoring Channel Mode Messages (CC 120-127) during MIDI Learn.
+
 ## 1.4.0
 - Reduced polyphonic real-time CPU load through `MC68HC11E1` Slave `$B61F` SPI poll-loop fast-forwarding, zero-base SRAM and internal EEPROM `$B600..$B7FF` fast memory paths, single-test IRQ and timer-horizon gating, branchless CCR updates, and joint Jacobian inversion with vectorized 4-stage Padé evaluation in the ZDF transistor ladder filter.
 

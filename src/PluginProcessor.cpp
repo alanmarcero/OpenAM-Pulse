@@ -178,7 +178,7 @@ OpenAmPulseProcessor::OpenAmPulseProcessor()
     }
     masterGainParam_ = apvts_.getRawParameterValue("master_gain");
     masterGainCcEntry_ = midiCc_.findEntry(masterGainParam_);
-    unisonRefs_.bind(apvts_);
+    unisonRefs_.bind(apvts_, &midiCc_);
     unisonEnsemble_.prepare(48000.0);
 
     // Pre-allocate default RT scratch buffers so even early processBlock calls before prepareToPlay never allocate
@@ -1216,11 +1216,14 @@ void OpenAmPulseProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 rack_.resetAllControllers(raw[0]);
                 return;
             }
+            if (midiCc_.applyCc(cc, val)) {
+                pollDawAutomationLocked();
+                return;
+            }
             if (cc == 64 && rt.sustainInverted) {
                 rack_.setSustain(raw[0], val < 64);
                 return;
             }
-            if (midiCc_.applyCc(cc, val)) return;
             // The firmware holds the pedal for any value above 0, but MIDI reads 0 to 63 as up.
             if (cc == 64) {
                 rack_.setSustain(raw[0], val >= 64);
@@ -1476,7 +1479,11 @@ void OpenAmPulseProcessor::publishSnapshotLocked() {
     for (int i = 0; i < 6; ++i) s.pots[size_t(i)] = board0.getPot(uint8_t(i));
     s.ccValues = ccState_;
     s.globals = globals_;
-    s.masterGain = masterGainParam_ ? masterGainParam_->load() : 0.90f;
+    s.masterGain = 0.90f;
+    if (masterGainParam_ != nullptr)
+        s.masterGain = masterGainParam_->load(std::memory_order_relaxed);
+    if (masterGainCcEntry_ != nullptr)
+        s.masterGain = MidiCcMapping::valueForEntry(masterGainCcEntry_);
     s.pitchBend = pitchBendNorm_.load(std::memory_order_relaxed);
     s.modWheel = modWheelNorm_.load(std::memory_order_relaxed);
     s.hasPulseRom = !pulseRomBytes_.empty();

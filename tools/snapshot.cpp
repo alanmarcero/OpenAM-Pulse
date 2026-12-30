@@ -1560,6 +1560,87 @@ int runUiInvariants(OpenAmPulseProcessor& proc) {
         }
     }
 
+    // 10b. Interactive MIDI Learn: arm, ignore CC 120/121/123, capture CC 64 even with sustainInverted,
+    //      capture normal CC + Analog Unison CC with immediate apply, flushHostNotification, unlearn, and Esc banner cancel.
+    {
+        auto lp = std::make_unique<OpenAmPulseProcessor>();
+        lp->prepareToPlay(48000.0, 256);
+        lp->uiSetParam(pulseparams::ParamId::Cutoff, 60);
+        juce::AudioBuffer<float> lb(2, 256);
+        juce::MidiBuffer lm;
+        lp->processBlock(lb, lm);
+
+        auto savedExt = lp->getExtendedSettings();
+        auto invExt = savedExt;
+        invExt.rt.sustainInverted = true;
+        lp->applyExtendedSettings(invExt);
+
+        std::unique_ptr<OpenAmPulseEditor> edLearn(static_cast<OpenAmPulseEditor*>(lp->createEditor()));
+        auto* cutParam = lp->apvts().getParameter("cutoff");
+        const int baseChildren = edLearn->getNumChildComponents();
+        lp->midiCc().startLearn("cutoff", edLearn.get());
+        const bool armedOk = lp->midiCc().isLearning("cutoff")
+                             && cutParam != nullptr
+                             && lp->midiCc().learningDisplayName() == cutParam->getName(64)
+                             && edLearn->getNumChildComponents() == baseChildren + 1;
+
+        juce::MidiBuffer modeMsgs;
+        modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+        modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 1);
+        modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 2);
+        lp->processBlock(lb, modeMsgs);
+        const bool ignoredModeMsgs = lp->midiCc().isLearning("cutoff")
+                                     && lp->midiCc().assignment("cutoff") == -1;
+
+        juce::MidiBuffer learnCc64;
+        learnCc64.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+        lp->processBlock(lb, learnCc64);
+        const bool learnedCc64 = !lp->midiCc().isLearning()
+                                 && lp->midiCc().assignment("cutoff") == 64
+                                 && lp->midiCc().hasMapping(64)
+                                 && lp->getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 127
+                                 && lp->midiCc().flushHostNotification()
+                                 && !lp->midiCc().flushHostNotification();
+
+        lp->midiCc().startLearn("cutoff", edLearn.get());
+        juce::MidiBuffer learnCc74;
+        learnCc74.addEvent(juce::MidiMessage::controllerEvent(1, 74, 0), 0);
+        lp->processBlock(lb, learnCc74);
+        const bool learnedCc74 = !lp->midiCc().isLearning()
+                                 && lp->midiCc().assignment("cutoff") == 74
+                                 && lp->midiCc().hasMapping(74)
+                                 && lp->getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 0
+                                 && lp->midiCc().flushHostNotification()
+                                 && !lp->midiCc().hasMapping(64);
+
+        lp->midiCc().assignCc("cutoff", -1);
+        lm.clear();
+        lp->processBlock(lb, lm);
+        const bool unlearnedOk = lp->midiCc().assignment("cutoff") == -1
+                                 && !lp->midiCc().hasMapping(74)
+                                 && lp->getUiSnapshot().getParamValue(pulseparams::ParamId::Cutoff) == 60;
+
+        lp->midiCc().startLearn(suite::kParamUnisonDetune, edLearn.get());
+        juce::MidiBuffer learnCc75;
+        learnCc75.addEvent(juce::MidiMessage::controllerEvent(1, 75, 127), 0);
+        lp->processBlock(lb, learnCc75);
+        const bool unisonLearnOk = !lp->midiCc().isLearning()
+                                   && lp->midiCc().assignment(suite::kParamUnisonDetune) == 75
+                                   && lp->midiCc().valueFor(suite::kParamUnisonDetune) > 49.0f;
+        lp->midiCc().assignCc(suite::kParamUnisonDetune, -1);
+
+        lp->midiCc().startLearn("cutoff", edLearn.get());
+        const bool escHandled = edLearn->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        const bool cancelledOk = escHandled
+                                 && !lp->midiCc().isLearning()
+                                 && edLearn->getNumChildComponents() == baseChildren;
+
+        lp->applyExtendedSettings(savedExt);
+        check(armedOk && ignoredModeMsgs && learnedCc64 && learnedCc74
+                  && unlearnedOk && unisonLearnOk && cancelledOk,
+              "MIDI Learn ignores CC 120/121/123, captures CC 64/74 and Analog Unison CC with immediate apply, flushHostNotification, unlearn, and Esc banner cancel");
+    }
+
     // SUITE-022: the longest REL 127 release through the Post-FX delay and reverb at their maximums ends within the tail.
     {
         OpenAmPulseProcessor tp;
